@@ -1,10 +1,17 @@
-// Boot tasks: create tables, then sync WHOOP hourly.
-import { ready } from './lib/db';
+// Boot tasks: create tables, finish the WHOOP backfill if it never completed, then sync hourly.
+import { ready, getKV, setKV } from './lib/db';
 import { syncWhoop, isConnected } from './lib/whoop';
 
 async function tick() {
   try {
-    if (await isConnected()) console.log('[life-os] whoop sync', await syncWhoop(3));
+    if (!(await isConnected())) return;
+    if (!(await getKV('whoop_backfilled'))) {
+      const r = await syncWhoop(90);
+      await setKV('whoop_backfilled', r.at);
+      console.log('[life-os] whoop 90-day backfill', r);
+    } else {
+      console.log('[life-os] whoop sync', await syncWhoop(3));
+    }
   } catch (e) {
     console.error('[life-os] whoop sync failed', e);
   }

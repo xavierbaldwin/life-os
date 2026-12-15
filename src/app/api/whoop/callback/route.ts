@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { exchangeCode, syncWhoop } from '@/lib/whoop';
 import { env } from '@/lib/env';
+import { setKV } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +22,7 @@ export async function GET(req: Request) {
     return back('whoop=token_error');
   }
   // 90-day backfill runs in the background; the server stays up so this completes.
-  syncWhoop(90).catch((e) => console.error('whoop backfill failed', e));
+  syncWhoop(90).then((r) => setKV('whoop_backfilled', r.at)).catch((e) => console.error('whoop backfill failed', e));
   const res = back('whoop=connected');
   res.cookies.delete('whoop_state');
   return res;
