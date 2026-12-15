@@ -58,6 +58,7 @@ export default function SettingsView() {
   const [busy, setBusy] = useState('');
   const [pick, setPick] = useState<{ lat: number; lon: number } | null>(null);
   const [form, setForm] = useState({ name: '', kind: 'home', radius: '120' });
+  const [since, setSince] = useState('');
 
   const load = useCallback(async () => {
     const [s, p] = await Promise.all([api<Status>('/api/data/status'), api<MapPlace[]>('/api/data/places')]);
@@ -90,8 +91,9 @@ export default function SettingsView() {
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const r = await api<{ inserted: number; parsed: number; from: string | null; to: string | null; placesCreated: string[] }>('/api/data/import', { method: 'POST', body: fd });
-      setMsg({ ok: true, text: `Imported ${fmtNum(r.inserted)} new points${r.from ? ` from ${r.from.slice(0, 10)} to ${r.to!.slice(0, 10)}` : ''}.${r.placesCreated.length ? ` Auto-tagged ${r.placesCreated.join(' & ')} from Google's labels; check them below.` : ''}` });
+      if (since) fd.append('since', since);
+      const r = await api<{ inserted: number; parsed: number; skipped: number; from: string | null; to: string | null; placesCreated: string[] }>('/api/data/import', { method: 'POST', body: fd });
+      setMsg({ ok: true, text: `Imported ${fmtNum(r.inserted)} new points${r.from ? ` from ${r.from.slice(0, 10)} to ${r.to!.slice(0, 10)}` : ''}${r.skipped ? ` (skipped ${fmtNum(r.skipped)} older points)` : ''}.${r.placesCreated.length ? ` Auto-tagged ${r.placesCreated.join(' & ')} from Google's labels; check them below.` : ''}` });
       load();
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(''); }
   };
@@ -151,6 +153,11 @@ export default function SettingsView() {
 
               <Step n={4} title="Google Timeline history" ok={!!st.counts.firstPoint && st.counts.points > 0} okText="History loaded">
                 <div className="muted">Google Maps → profile picture → Settings → Personal content → Export Timeline data. Upload the JSON here. Re-uploading is safe.</div>
+                <div className="field-row" style={{ alignItems: 'center' }}>
+                  <label className="muted" style={{ flex: 'none' }} htmlFor="since">Only import from</label>
+                  <input id="since" className="input" type="date" value={since} onChange={(e) => setSince(e.target.value)} style={{ flex: '0 1 180px' }} />
+                  <span className="faint" style={{ flex: '1 1 120px' }}>{since ? '' : 'blank = everything'}</span>
+                </div>
                 <label className="btn" style={{ width: 'fit-content', cursor: 'pointer' }}>
                   {busy === 'import' ? 'Importing…' : 'Choose Timeline file'}
                   <input type="file" accept=".json,application/json" className="sr" disabled={busy === 'import'} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />

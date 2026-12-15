@@ -107,8 +107,12 @@ function pickHint(hints: Hint[], kind: 'home' | 'work'): Hint | null {
   return best?.h ?? null;
 }
 
-export async function importTimeline(data: unknown): Promise<{ inserted: number; parsed: number; from: string | null; to: string | null; placesCreated: string[] }> {
-  const { rows, hints } = parseTimeline(data);
+export async function importTimeline(data: unknown, sinceMs?: number | null): Promise<{ inserted: number; parsed: number; skipped: number; from: string | null; to: string | null; placesCreated: string[] }> {
+  const parsedAll = parseTimeline(data);
+  const keep = (t: number) => !sinceMs || t >= sinceMs;
+  const rows = parsedAll.rows.filter((r) => keep(r.t));
+  const skipped = parsedAll.rows.length - rows.length;
+  const hints = parsedAll.hints;
   rows.sort((a, b) => a.t - b.t);
   let inserted = 0;
   const BATCH = 2000;
@@ -141,6 +145,7 @@ export async function importTimeline(data: unknown): Promise<{ inserted: number;
   return {
     inserted,
     parsed: rows.length,
+    skipped,
     from: rows.length ? new Date(rows[0].t).toISOString() : null,
     to: rows.length ? new Date(rows[rows.length - 1].t).toISOString() : null,
     placesCreated,
