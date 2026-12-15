@@ -25,11 +25,21 @@ export function authorizeUrl(state: string): string {
 interface TokenResponse { access_token: string; refresh_token: string; expires_in: number }
 
 async function tokenRequest(body: Record<string, string>): Promise<TokenResponse> {
-  const res = await fetch(TOKEN_URL, {
+  const id = env.whoopClientId.trim();
+  const secret = env.whoopClientSecret.trim();
+  // client_secret_post first; some WHOOP apps only accept HTTP Basic, so fall back to that.
+  let res = await fetch(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: env.whoopClientId, client_secret: env.whoopClientSecret, ...body }),
+    body: new URLSearchParams({ client_id: id, client_secret: secret, ...body }),
   });
+  if (res.status === 401) {
+    res = await fetch(TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}` },
+      body: new URLSearchParams({ client_id: id, ...body }),
+    });
+  }
   if (!res.ok) throw new Error(`WHOOP token error ${res.status}: ${await res.text()}`);
   return res.json() as Promise<TokenResponse>;
 }
