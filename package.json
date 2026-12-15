@@ -1,0 +1,29 @@
+{
+  "name": "life-os",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal life tracker: WHOOP, GPS trail, food log, one viewer.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -p ${PORT:-3000}",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "secrets": "node -e \"const c=require('crypto');for(const k of ['APP_PASSWORD','SESSION_SECRET','INGEST_TOKEN','MCP_SECRET'])console.log(k+'='+c.randomBytes(k==='APP_PASSWORD'?9:24).toString('base64url'))\""
+  },
+  "dependencies": {
+    "maplibre-gl": "5.24.2",
+    "next": "15.5.29",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/pg": "^8",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5.6"
+  }
+}

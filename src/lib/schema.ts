@@ -1,0 +1,155 @@
+// Full schema. Every statement is idempotent so it runs safely on every boot.
+
+export const SCHEMA_SQL = /* sql */ `
+create table if not exists kv (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+-- GPS trail ---------------------------------------------------------------
+create table if not exists location_point (
+  id bigserial primary key,
+  ts timestamptz not null,
+  lat double precision not null,
+  lon double precision not null,
+  accuracy_m real,
+  speed_mps real,
+  altitude_m real,
+  motion text[] not null default '{}',
+  battery real,
+  source text not null default 'overland',
+  received_at timestamptz not null default now()
+);
+create unique index if not exists location_point_src_ts on location_point (source, ts);
+create index if not exists location_point_ts on location_point (ts);
+
+-- Places you tag (home, work, gym...) -------------------------------------
+create table if not exists place (
+  id serial primary key,
+  name text not null,
+  kind text not null default 'other' check (kind in ('home','work','other')),
+  lat double precision not null,
+  lon double precision not null,
+  radius_m real not null default 120,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists geocode_cache (
+  key text primary key,
+  name text not null,
+  created_at timestamptz not null default now()
+);
+
+-- Per-day computed activity, cached for past days -------------------------
+create table if not exists day_cache (
+  day date primary key,
+  payload jsonb not null,
+  computed_at timestamptz not null default now()
+);
+
+-- WHOOP -------------------------------------------------------------------
+create table if not exists whoop_token (
+  id int primary key default 1 check (id = 1),
+  access_token text not null,
+  refresh_token text not null,
+  expires_at timestamptz not null,
+  whoop_user_id bigint,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists whoop_cycle (
+  id bigint primary key,
+  start_at timestamptz not null,
+  end_at timestamptz,
+  strain real,
+  kilojoule real,
+  avg_hr int,
+  max_hr int,
+  score_state text,
+  raw jsonb not null,
+  updated_at timestamptz not null default now()
+);
+create index if not exists whoop_cycle_start on whoop_cycle (start_at);
+
+create table if not exists whoop_sleep (
+  id uuid primary key,
+  cycle_id bigint,
+  start_at timestamptz not null,
+  end_at timestamptz not null,
+  nap boolean not null default false,
+  performance_pct real,
+  efficiency_pct real,
+  consistency_pct real,
+  respiratory_rate real,
+  in_bed_ms bigint,
+  awake_ms bigint,
+  light_ms bigint,
+  deep_ms bigint,
+  rem_ms bigint,
+  disturbances int,
+  score_state text,
+  raw jsonb not null,
+  updated_at timestamptz not null default now()
+);
+create index if not exists whoop_sleep_end on whoop_sleep (end_at);
+
+create table if not exists whoop_recovery (
+  cycle_id bigint primary key,
+  sleep_id uuid,
+  recovery_score real,
+  resting_hr real,
+  hrv_ms real,
+  spo2_pct real,
+  skin_temp_c real,
+  score_state text,
+  created_at timestamptz,
+  raw jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists whoop_workout (
+  id uuid primary key,
+  start_at timestamptz not null,
+  end_at timestamptz not null,
+  sport_name text,
+  strain real,
+  avg_hr int,
+  max_hr int,
+  kilojoule real,
+  distance_m real,
+  score_state text,
+  raw jsonb not null,
+  updated_at timestamptz not null default now()
+);
+create index if not exists whoop_workout_start on whoop_workout (start_at);
+
+-- Food --------------------------------------------------------------------
+create table if not exists food_entry (
+  id serial primary key,
+  eaten_at timestamptz not null default now(),
+  description text not null,
+  meal text check (meal in ('breakfast','lunch','dinner','snack','drink')),
+  calories real,
+  protein_g real,
+  carbs_g real,
+  fat_g real,
+  source text not null default 'claude',
+  confidence text check (confidence in ('label','estimate')),
+  notes text,
+  created_at timestamptz not null default now()
+);
+create index if not exists food_entry_eaten on food_entry (eaten_at);
+
+create table if not exists food_preset (
+  id serial primary key,
+  name text not null unique,
+  description text not null,
+  calories real,
+  protein_g real,
+  carbs_g real,
+  fat_g real,
+  meal text,
+  created_at timestamptz not null default now()
+);
+`;
