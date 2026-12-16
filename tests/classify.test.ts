@@ -96,3 +96,13 @@ test('sleep with no GPS still counts', () => {
   const r = overlaySleep(classify([], [], DAY, DAY + 8 * 60 * MIN), [{ start: DAY - 60 * MIN, end: DAY + 7 * 60 * MIN }], DAY, DAY + 8 * 60 * MIN);
   assert.deepEqual(r.segments.map((s) => [s.label, mins(s)]), [['sleep', 420], ['unknown', 60]]);
 });
+
+test('overlapping sleeps are merged, never double counted', () => {
+  const r = overlaySleep(classify([], [], DAY, DAY + 10 * 60 * MIN), [
+    { start: DAY - 60 * MIN, end: DAY + 6 * 60 * MIN },
+    { start: DAY + 2 * 60 * MIN, end: DAY + 7 * 60 * MIN },
+  ], DAY, DAY + 10 * 60 * MIN);
+  const total = r.segments.reduce((a, s) => a + mins(s), 0);
+  assert.equal(total, 600);
+  assert.deepEqual(r.segments.map((s) => [s.label, mins(s)]), [['sleep', 420], ['unknown', 180]]);
+});

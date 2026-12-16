@@ -121,9 +121,15 @@ export function LineChart({ data, height = 180, color = 'var(--accent)', yFmt = 
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hi, setHi] = useState<number | null>(null);
   const vals = data.map((d) => d.y).filter((v): v is number => v != null);
-  const hiV = vals.length ? niceMax(Math.max(...vals) * 1.05) : 1;
-  const unit = hiV / 4;
-  const lo = zeroBased || !vals.length ? 0 : Math.max(0, Math.floor((Math.min(...vals) * 0.9) / unit) * unit);
+  let lo = 0, hiV = vals.length ? niceMax(Math.max(...vals) * 1.05) : 1;
+  if (!zeroBased && vals.length) {
+    const mn = Math.min(...vals), mx = Math.max(...vals);
+    const step = mx - mn > 40 ? 20 : mx - mn > 8 ? 10 : mx - mn > 2 ? 2 : 0.5;
+    lo = Math.max(0, Math.floor((mn - (mx - mn) * 0.15) / step) * step);
+    hiV = Math.ceil((mx + (mx - mn) * 0.15) / step) * step;
+    if ((hiV - lo) / step % 2 === 1) hiV += step; // even span so the middle tick is a round number
+    if (hiV <= lo) hiV = lo + step * 2;
+  }
   return (
     <div className="chart" ref={ref} onMouseMove={(e) => setHi(hoverIndex(e, w, data.length))} onMouseLeave={() => setHi(null)}>
       {w > 0 && (

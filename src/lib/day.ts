@@ -7,7 +7,7 @@ import { dayBounds, localDate } from './time';
 import { nameStops, geocodeKey } from './geocode';
 import { getCategories, getPlaces, type Category, type Place } from './categories';
 
-const VERSION = 5; // bump to recompute cached days after logic changes
+export const VERSION = 6; // bump to recompute cached days after logic changes
 const SEED_MS = 12 * 3_600_000;
 
 export interface DaySegment extends Segment { categoryId: number }
@@ -34,6 +34,7 @@ export interface WhoopDay {
   kilojoule: number | null;
   avg_hr: number | null;
   max_hr: number | null;
+  steps: number | null;
   sleep: null | {
     start: string; end: string; asleep_h: number; in_bed_h: number; performance_pct: number | null; efficiency_pct: number | null;
     consistency_pct: number | null; respiratory_rate: number | null; light_h: number; deep_h: number; rem_h: number; awake_h: number; disturbances: number | null;
@@ -108,8 +109,8 @@ async function computeActivity(start: Date, end: Date, places: Place[], cats: Ca
 }
 
 /** Activity for a day, cached once the day is over. Names unnamed stops (a few per call). */
-export async function getActivity(date: string, opts: { geocodeBudget?: number; places?: Place[]; cats?: Category[] } = {}): Promise<ActivityPayload> {
-  const { start, end } = await dayBounds(date);
+export async function getActivity(date: string, opts: { geocodeBudget?: number; places?: Place[]; cats?: Category[]; bounds?: { start: Date; end: Date } } = {}): Promise<ActivityPayload> {
+  const { start, end } = opts.bounds ?? await dayBounds(date);
   const past = end.getTime() <= Date.now();
   let act: ActivityPayload | null = null;
   if (past) {
@@ -173,6 +174,7 @@ export async function getWhoopDay(start: Date, end: Date): Promise<WhoopDay> {
     kilojoule: cyc?.kilojoule ?? null,
     avg_hr: cyc?.avg_hr ?? null,
     max_hr: cyc?.max_hr ?? null,
+    steps: cyc?.steps ?? null,
     sleep: sleep ? {
       start: new Date(sleep.start_at).toISOString(),
       end: new Date(sleep.end_at).toISOString(),

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import TopBar from './TopBar';
 import MapView from './MapView';
 import TagDialog, { type TagTarget } from './TagDialog';
-import type { TimeRange } from '@/lib/timeuse';
+import type { TimeSpan } from '@/lib/timeuse';
 import { api, catIndex, fmtDur, type Cat } from './ui';
 
 const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263', '#6ec4f2', '#f2b880', '#c2a0f7', '#8fd18f', '#f08fbf', '#a6abb4'];
@@ -40,13 +40,13 @@ function CategoryRow({ c, onChange }: { c: Cat; onChange: () => void }) {
 }
 
 export default function PlacesView() {
-  const [t, setT] = useState<TimeRange | null>(null);
+  const [t, setT] = useState<TimeSpan | null>(null);
   const [err, setErr] = useState('');
   const [tag, setTag] = useState<TagTarget | null>(null);
   const [pick, setPick] = useState<{ lat: number; lon: number } | null>(null);
   const [newCat, setNewCat] = useState('');
 
-  const load = useCallback(() => api<TimeRange>('/api/data/time?days=30').then((r) => { setT(r); setErr(''); }).catch((e) => setErr(e.message)), []);
+  const load = useCallback(() => api<TimeSpan>('/api/data/time?days=30').then((r) => { setT(r); setErr(''); }).catch((e) => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
 
   const ix = useMemo(() => catIndex(t?.categories ?? []), [t]);

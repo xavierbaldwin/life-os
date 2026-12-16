@@ -126,12 +126,13 @@ type Any = any;
 async function upsertCycle(c: Any) {
   const s = c.score || {};
   await q(
-    `insert into whoop_cycle (id, start_at, end_at, strain, kilojoule, avg_hr, max_hr, score_state, raw, updated_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+    `insert into whoop_cycle (id, start_at, end_at, strain, kilojoule, avg_hr, max_hr, steps, score_state, raw, updated_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
      on conflict (id) do update set start_at=excluded.start_at, end_at=excluded.end_at, strain=excluded.strain,
-       kilojoule=excluded.kilojoule, avg_hr=excluded.avg_hr, max_hr=excluded.max_hr, score_state=excluded.score_state,
+       kilojoule=excluded.kilojoule, avg_hr=excluded.avg_hr, max_hr=excluded.max_hr, steps=excluded.steps, score_state=excluded.score_state,
        raw=excluded.raw, updated_at=now()`,
-    [c.id, c.start, c.end ?? null, s.strain ?? null, s.kilojoule ?? null, s.average_heart_rate ?? null, s.max_heart_rate ?? null, c.score_state ?? null, c],
+    [c.id, c.start, c.end ?? null, s.strain ?? null, s.kilojoule ?? null, s.average_heart_rate ?? null, s.max_heart_rate ?? null,
+      c.step_count ?? s.step_count ?? null, c.score_state ?? null, c],
   );
 }
 

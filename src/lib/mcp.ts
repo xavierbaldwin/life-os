@@ -1,6 +1,6 @@
 // Minimal stateless MCP server (Streamable HTTP, JSON responses): lets Claude read your time use and tag places.
 import { getDay } from './day';
-import { getTimeRange, getBody } from './timeuse';
+import { getLastDays, getPeriod, getBodyPeriod } from './timeuse';
 import { localDate, fmtTime, isDateStr } from './time';
 import { one } from './db';
 import { getCategories, findCategoryByName, createCategory, savePlace, getPlaces } from './categories';
@@ -30,15 +30,22 @@ const TOOLS = [
   {
     name: 'get_time',
     title: 'Where the hours went',
-    description: 'Hours per category over the last N days: totals, daily average, weekday vs weekend, top places, and frequent untagged stops worth tagging.',
-    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 90, description: 'default 7' } } },
+    description: 'Hours per category for the last N days or a calendar period (this week, a month, a year, all time): totals, average day, work days vs days off, top places, and untagged stops worth tagging.',
+    inputSchema: { type: 'object', properties: {
+      days: { type: 'integer', minimum: 1, maximum: 400, description: 'last N days (default 7) — ignored if period is set' },
+      period: { type: 'string', enum: ['week', 'month', 'year', 'all'], description: 'calendar period containing anchor' },
+      anchor: { type: 'string', description: 'YYYY-MM-DD inside the period, default today' },
+    } },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'get_body',
     title: 'WHOOP trends',
-    description: 'Daily recovery, HRV, resting HR, hours asleep, sleep performance and strain for the last N days.',
-    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 120, description: 'default 14' } } },
+    description: 'WHOOP for a period: daily recovery, HRV, resting HR, sleep, strain and steps, plus averages on work days vs days off (and the night/morning after).',
+    inputSchema: { type: 'object', properties: {
+      period: { type: 'string', enum: ['week', 'month', 'year', 'all'], description: 'default month' },
+      anchor: { type: 'string', description: 'YYYY-MM-DD inside the period, default today' },
+    } },
     annotations: { readOnlyHint: true },
   },
   {
@@ -88,17 +95,16 @@ async function callTool(name: string, a: Json): Promise<{ text: string; data?: J
       return { text: lines.join('\n'), data: { date, totals_minutes: Object.fromEntries(Object.entries(d.activity.totals).map(([id, m]) => [cat.get(id), m])), stops: d.activity.stops, whoop: w } };
     }
     case 'get_time': {
-      const n = Math.max(1, Math.min(90, Number(a.days) || 7));
-      const t = await getTimeRange(n);
+      const t = ['week', 'month', 'year', 'all'].includes(a.period)
+        ? await getPeriod(a.period, isDateStr(a.anchor) ? a.anchor : undefined)
+        : await getLastDays(Math.max(1, Math.min(400, Number(a.days) || 7)));
       const cats = new Map(t.categories.map((c) => [String(c.id), c.name]));
-      const unknownId = String(t.categories.find((c) => c.key === 'unknown')?.id);
-      const tracked = t.days.filter((d) => Object.entries(d.totals).filter(([id]) => id !== unknownId).reduce((a, [, m]) => a + m, 0) >= 360);
+      const tracked = t.days.filter((d) => d.tracked >= 360);
       const base = tracked.length ? tracked : t.days;
       const sum: Record<string, number> = {}, wk: Record<string, number> = {}, we: Record<string, number> = {};
       let nWk = 0, nWe = 0;
       for (const d of base) {
-        const dow = new Date(d.date + 'T12:00:00Z').getUTCDay();
-        const weekend = dow === 0 || dow === 6;
+        const weekend = !d.workday;
         weekend ? nWe++ : nWk++;
         for (const [id, m] of Object.entries(d.totals)) {
           sum[id] = (sum[id] || 0) + m;
@@ -106,18 +112,23 @@ async function callTool(name: string, a: Json): Promise<{ text: string; data?: J
         }
       }
       const rows = Object.entries(sum).sort((x, y) => y[1] - x[1])
-        .map(([id, m]) => `${cats.get(id)}: ${hm(m)} total · ${hm(m / base.length)}/day · weekdays ${nWk ? hm((wk[id] || 0) / nWk) : '–'} · weekends ${nWe ? hm((we[id] || 0) / nWe) : '–'}`);
+        .map(([id, m]) => `${cats.get(id)}: ${hm(m)} total · ${hm(m / base.length)}/day · work days ${nWk ? hm((wk[id] || 0) / nWk) : '–'} · days off ${nWe ? hm((we[id] || 0) / nWe) : '–'}`);
       const top = t.placeUse.slice(0, 8).map((p) => `${p.name} ${hm(p.minutes)} (${p.visits} visits)`);
       const sugg = t.suggestions.slice(0, 5).map((s) => `${s.name || `${s.lat},${s.lon}`} ${hm(s.minutes)} over ${s.days} days (lat ${s.lat}, lon ${s.lon})`);
       return {
-        text: [`Last ${t.days.length} days (${base.length} with enough data to count; averages use those)`, ...rows, `Top places: ${top.join('; ') || 'none'}`, `Untagged stops worth tagging: ${sugg.join('; ') || 'none'}`].join('\n'),
-        data: { days: t.days.map((d) => ({ date: d.date, minutes: Object.fromEntries(Object.entries(d.totals).map(([id, m]) => [cats.get(id), m])) })), placeUse: t.placeUse, suggestions: t.suggestions },
+        text: [`${t.label}: ${base.length} days with enough data (${nWk} work days, ${nWe} days off; work day = 2h+ at Work)`, ...rows, `Top places: ${top.join('; ') || 'none'}`, `Untagged stops worth tagging: ${sugg.join('; ') || 'none'}`].join('\n'),
+        data: { label: t.label, days: t.days.map((d) => ({ date: d.date, workday: d.workday, minutes: Object.fromEntries(Object.entries(d.totals).map(([id, m]) => [cats.get(id), m])) })), placeUse: t.placeUse, suggestions: t.suggestions },
       };
     }
     case 'get_body': {
-      const rows = await getBody(Math.max(1, Math.min(120, Number(a.days) || 14)));
-      const body = rows.map((r) => [r.date, r.recovery ?? '–', r.hrv_ms ?? '–', r.resting_hr ?? '–', r.sleep_h ?? '–', r.sleep_perf ?? '–', r.strain ?? '–'].join(' | '));
-      return { text: ['date | recovery | hrv | rhr | sleep_h | sleep_perf | strain', ...body].join('\n'), data: rows };
+      const p = ['week', 'month', 'year', 'all'].includes(a.period) ? a.period : 'month';
+      const b = await getBodyPeriod(p, isDateStr(a.anchor) ? a.anchor : undefined);
+      const rows = b.days.map((r) => [r.date, r.workday == null ? '?' : r.workday ? 'work' : 'off', r.recovery ?? '–', r.hrv_ms ?? '–', r.resting_hr ?? '–', r.sleep_h ?? '–', r.strain ?? '–', r.steps ?? '–'].join(' | '));
+      const c = (x: typeof b.compare.work) => `${x.days} days · strain ${x.strain ?? '–'} · steps ${x.steps ?? '–'} · sleep that night ${x.sleepAfter ?? '–'}h · next-morning recovery ${x.recoveryAfter ?? '–'}% · HRV ${x.hrvAfter ?? '–'} · RHR ${x.rhrAfter ?? '–'}`;
+      return {
+        text: [b.label, `Work days: ${c(b.compare.work)}`, `Days off: ${c(b.compare.off)}`, 'date | day | recovery | hrv | rhr | sleep_h | strain | steps', ...rows].join('\n'),
+        data: b,
+      };
     }
     case 'list_places': {
       const [places, cats] = await Promise.all([getPlaces(), getCategories()]);

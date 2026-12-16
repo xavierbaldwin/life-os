@@ -71,6 +71,9 @@ create table if not exists whoop_cycle (
   updated_at timestamptz not null default now()
 );
 create index if not exists whoop_cycle_start on whoop_cycle (start_at);
+alter table whoop_cycle add column if not exists steps int;
+update whoop_cycle set steps = coalesce((raw->>'step_count')::numeric, (raw->'score'->>'step_count')::numeric)::int
+  where steps is null and coalesce(raw->>'step_count', raw->'score'->>'step_count') is not null;
 
 create table if not exists whoop_sleep (
   id uuid primary key,

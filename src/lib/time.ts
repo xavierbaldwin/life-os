@@ -1,5 +1,5 @@
 import { env } from './env';
-import { one } from './db';
+import { one, q } from './db';
 
 /** YYYY-MM-DD in the local time zone. */
 export function localDate(d: Date = new Date(), tz = env.tz): string {
@@ -54,4 +54,37 @@ export async function parseLocalTime(input: unknown): Promise<Date> {
 
 export function fmtTime(d: Date | number, tz = env.tz): string {
   return new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
+}
+
+/** Local-day bounds for every date in [startDate, endDate], in one query. */
+export async function dayBoundsRange(startDate: string, endDate: string): Promise<Map<string, { start: Date; end: Date }>> {
+  const rows = await q<{ d: string; s: Date; e: Date }>(
+    `select to_char(day, 'YYYY-MM-DD') d, (day::timestamp at time zone $3) s, ((day + 1)::timestamp at time zone $3) e
+       from (select g::date as day from generate_series($1::date, $2::date, interval '1 day') g) x`,
+    [startDate, endDate, env.tz],
+  );
+  return new Map(rows.map((r) => [r.d, { start: r.s, end: r.e }]));
+}
+
+export type Period = 'week' | 'month' | 'year' | 'all';
+
+export function periodRange(period: Period, anchor: string, firstDate: string, today: string): { start: string; end: string; label: string } {
+  const d = new Date(anchor + 'T12:00:00Z');
+  const iso = (x: Date) => x.toISOString().slice(0, 10);
+  const fmt = (o: Intl.DateTimeFormatOptions, x: string) => new Intl.DateTimeFormat('en-CA', { ...o, timeZone: 'UTC' }).format(new Date(x + 'T12:00:00Z'));
+  if (period === 'week') {
+    const dow = (d.getUTCDay() + 6) % 7; // Monday = 0
+    const start = addDays(anchor, -dow), end = addDays(start, 6);
+    return { start, end, label: `${fmt({ month: 'short', day: 'numeric' }, start)} – ${fmt({ month: 'short', day: 'numeric', year: 'numeric' }, end)}` };
+  }
+  if (period === 'month') {
+    const start = iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 12)));
+    const end = iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0, 12)));
+    return { start, end, label: fmt({ month: 'long', year: 'numeric' }, start) };
+  }
+  if (period === 'year') {
+    const y = d.getUTCFullYear();
+    return { start: `${y}-01-01`, end: `${y}-12-31`, label: String(y) };
+  }
+  return { start: firstDate, end: today, label: `All time · since ${fmt({ month: 'short', day: 'numeric', year: 'numeric' }, firstDate)}` };
 }

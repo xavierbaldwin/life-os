@@ -155,8 +155,8 @@ export default function DayView({ date }: { date: string }) {
                     <div className="faint" style={{ fontSize: 12 }}>{w.sleep ? `${fmtClock(w.sleep.start, tz)} – ${fmtClock(w.sleep.end, tz)} · ${fmtNum(w.sleep.performance_pct)}%` : 'No sleep recorded'}</div>
                   </div>
                   <div className="mini">
-                    <div className="mini-lbl">Strain</div>
-                    <div className="mini-val">{w.strain != null ? w.strain.toFixed(1) : '–'}</div>
+                    <div className="mini-lbl">Strain · Steps</div>
+                    <div className="mini-val">{w.strain != null ? w.strain.toFixed(1) : '–'}<span className="faint" style={{ fontSize: 14, fontWeight: 500 }}> · {w.steps != null ? fmtNum(w.steps) : '–'}</span></div>
                     <div className="macro-track" style={{ marginTop: 6, height: 6 }}><div className="macro-fill" style={{ width: `${((w.strain ?? 0) / 21) * 100}%`, background: 'var(--accent)' }} /></div>
                   </div>
                   <div className="mini">

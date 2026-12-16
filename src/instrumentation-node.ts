@@ -1,6 +1,8 @@
-// Boot tasks: create tables, finish the WHOOP backfill if it never completed, then sync hourly.
+// Boot tasks: create tables, finish the WHOOP backfill if it never completed, sync hourly,
+// and pre-compute past days in the background so Year / All-time views load fast.
 import { ready, getKV, setKV } from './lib/db';
 import { syncWhoop, isConnected } from './lib/whoop';
+import { warmCache } from './lib/timeuse';
 
 async function tick() {
   try {
@@ -17,8 +19,24 @@ async function tick() {
   }
 }
 
+let warming = false;
+async function warm() {
+  if (warming) return;
+  warming = true;
+  try {
+    const n = await warmCache(150);
+    if (n) console.log(`[life-os] pre-computed ${n} days`);
+  } catch (e) {
+    console.error('[life-os] warm cache failed', e);
+  } finally {
+    warming = false;
+  }
+}
+
 if (process.env.DATABASE_URL) {
   ready().then(() => console.log('[life-os] database ready')).catch((e) => console.error('[life-os] database init failed', e));
   setTimeout(tick, 30_000);
   setInterval(tick, 60 * 60_000);
+  setTimeout(warm, 60_000);
+  setInterval(warm, 5 * 60_000);
 }

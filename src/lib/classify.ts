@@ -240,10 +240,17 @@ export interface SleepSpan { start: number; end: number; nap?: boolean }
  * Where you slept (the place under the sleep) is kept as placeId for context.
  */
 export function overlaySleep(c: Classified, sleeps: SleepSpan[], winStart: number, winEnd: number): Classified {
-  const spans = sleeps
+  const sorted = sleeps
     .map((s) => ({ start: Math.max(s.start, winStart), end: Math.min(s.end, winEnd) }))
     .filter((s) => s.end - s.start >= 5 * 60_000)
     .sort((a, b) => a.start - b.start);
+  // merge overlapping sleeps (e.g. a nap recorded inside a main sleep) so time is never counted twice
+  const spans: { start: number; end: number }[] = [];
+  for (const s of sorted) {
+    const last = spans[spans.length - 1];
+    if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
+    else spans.push({ ...s });
+  }
   if (!spans.length) return c;
 
   const out: Segment[] = [];
