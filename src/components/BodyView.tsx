@@ -28,15 +28,28 @@ function bucketise(days: BodyDay[]): { rows: Row[]; unit: 'day' | 'week' | 'mont
   };
 }
 
-function Tile({ label, value, unit, sub }: { label: string; value: string; unit?: string; sub?: string }) {
+function Tile({ label, value, unit, sub, split }: { label: string; value: string; unit?: string; sub?: string; split?: { work: string; off: string } | null }) {
   return (
     <div className="card">
       <h2 className="card-title" style={{ marginBottom: 8 }}>{label}</h2>
       <div className="stat-value">{value}{unit && <span className="stat-unit">{unit}</span>}</div>
       {sub && <div className="stat-sub">{sub}</div>}
+      {split && (
+        <div className="tile-split">
+          <span><span className="dot" style={{ background: WORK }} />Work <b>{split.work}</b></span>
+          <span><span className="dot" style={{ background: OFF }} />Off <b>{split.off}</b></span>
+        </div>
+      )}
     </div>
   );
 }
+
+type Which = 'all' | 'work' | 'off';
+const stats = (days: BodyDay[]) => ({
+  n: days.length,
+  rec: avg(days.map((r) => r.recovery)), hrv: avg(days.map((r) => r.hrv_ms)), rhr: avg(days.map((r) => r.resting_hr)),
+  sleep: avg(days.map((r) => r.sleep_h)), perf: avg(days.map((r) => r.sleep_perf)), strain: avg(days.map((r) => r.strain)), steps: avg(days.map((r) => r.steps)),
+});
 
 function CompareTable({ work, off }: { work: BodyCompare; off: BodyCompare }) {
   const rows: { label: string; hint: string; k: keyof BodyCompare; f: (v: number) => string; higherIsBetter?: boolean }[] = [
@@ -85,11 +98,15 @@ export default function BodyView() {
     api<BodySpan>(`/api/data/body?period=${period}${anchor ? `&anchor=${anchor}` : ''}`).then((r) => { setB(r); setErr(''); }).catch((e) => setErr(e.message)).finally(() => setLoading(false));
   }, [period, anchor]);
 
-  const s = useMemo(() => b && ({
-    rec: avg(b.days.map((r) => r.recovery)), hrv: avg(b.days.map((r) => r.hrv_ms)), rhr: avg(b.days.map((r) => r.resting_hr)),
-    sleep: avg(b.days.map((r) => r.sleep_h)), perf: avg(b.days.map((r) => r.sleep_perf)), strain: avg(b.days.map((r) => r.strain)), steps: avg(b.days.map((r) => r.steps)),
-  }), [b]);
-  const bk = useMemo(() => (b ? bucketise(b.days) : null), [b]);
+  const [which, setWhich] = useState<Which>('all');
+  const days = useMemo(() => (b ? b.days.filter((d) => which === 'all' || d.workday === (which === 'work')) : []), [b, which]);
+  const s = useMemo(() => (b ? stats(days) : null), [b, days]);
+  const sw = useMemo(() => (b ? stats(b.days.filter((d) => d.workday === true)) : null), [b]);
+  const so = useMemo(() => (b ? stats(b.days.filter((d) => d.workday === false)) : null), [b]);
+  const showSplit = which === 'all' && !!sw && !!so && sw.n > 0 && so.n > 0;
+  const split = (f: (x: NonNullable<typeof sw>) => string) => (showSplit ? { work: f(sw!), off: f(so!) } : null);
+  const bk = useMemo(() => (b ? bucketise(days) : null), [b, days]);
+  const whichLabel = which === 'work' ? ' · work days' : which === 'off' ? ' · days off' : '';
   const x = (k: string) => (bk?.unit === 'month' ? new Intl.DateTimeFormat('en-CA', { month: 'short', year: '2-digit', timeZone: 'UTC' }).format(new Date(k + 'T12:00:00Z')) : shortDate(k));
   const dayColor = (r: Row) => (bk?.unit !== 'day' ? undefined : r.workday == null ? UNKNOWN : r.workday ? WORK : OFF);
   const per = bk && bk.unit !== 'day' ? ` · ${bk.unit}ly average` : '';
@@ -104,16 +121,23 @@ export default function BodyView() {
           <div className="spacer" />
           <PeriodNav period={period} label={b?.period === period ? b.label : undefined} prev={b?.prev} next={b?.next}
             onPeriod={(p) => { setPeriod(p); setAnchor(null); }} onAnchor={setAnchor} />
+          <div className="seg" role="group" aria-label="Days">
+            {([['all', 'All days'], ['work', 'Work days'], ['off', 'Days off']] as [Which, string][]).map(([w, l]) => <button key={w} className={w === which ? 'on' : ''} onClick={() => setWhich(w)}>{l}</button>)}
+          </div>
         </div>
         {err && <div className="notice err">{err}</div>}
         {!b && !err && <div className="skeleton" style={{ height: 600 }} />}
         {b && s && bk && (
           <div className="grid" style={{ gap: 14, opacity: loading ? 0.6 : 1 }}>
             <section className="grid grid-4">
-              <Tile label="Avg recovery" value={fmtNum(s.rec)} unit="%" sub={`HRV ${fmtNum(s.hrv)} ms · RHR ${fmtNum(s.rhr)}`} />
-              <Tile label="Avg sleep" value={fmtHours(s.sleep)} unit="h" sub={`${fmtNum(s.perf)}% performance`} />
-              <Tile label="Avg strain" value={fmtNum(s.strain, 1)} unit="/ 21" />
-              <Tile label="Avg steps" value={fmtNum(s.steps)} sub={s.steps == null ? 'No step data from WHOOP yet' : undefined} />
+              <Tile label={`Avg recovery${whichLabel}`} value={fmtNum(s.rec)} unit="%" sub={`HRV ${fmtNum(s.hrv)} ms · RHR ${fmtNum(s.rhr)}`}
+                split={split((x) => (x.rec != null ? `${Math.round(x.rec)}%` : '–'))} />
+              <Tile label={`Avg sleep${whichLabel}`} value={fmtHours(s.sleep)} unit="h" sub={`${fmtNum(s.perf)}% performance`}
+                split={split((x) => fmtHours(x.sleep))} />
+              <Tile label={`Avg strain${whichLabel}`} value={fmtNum(s.strain, 1)} unit="/ 21"
+                split={split((x) => fmtNum(x.strain, 1))} />
+              <Tile label={`Avg steps${whichLabel}`} value={fmtNum(s.steps)} sub={s.steps == null ? 'No step data from WHOOP yet' : undefined}
+                split={split((x) => fmtNum(x.steps))} />
             </section>
 
             <section className="card">
