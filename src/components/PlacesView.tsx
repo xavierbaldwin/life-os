@@ -1,10 +1,11 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import TopBar from './TopBar';
 import MapView from './MapView';
 import TagDialog, { type TagTarget } from './TagDialog';
 import type { TimeSpan } from '@/lib/timeuse';
 import { api, catIndex, fmtDur, type Cat } from './ui';
+import ColorPicker from './ColorPicker';
 
 // 8 hues in three tones, plus neutrals and earth tones
 const PALETTE_ROWS: { label: string; colors: string[] }[] = [
@@ -17,10 +18,8 @@ const PALETTE_ROWS: { label: string; colors: string[] }[] = [
 function CategoryRow({ c, onChange }: { c: Cat; onChange: () => void }) {
   const [name, setName] = useState(c.name);
   const [open, setOpen] = useState(false);
-  const [custom, setCustom] = useState(c.color);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [custom, setCustom] = useState(false);
   useEffect(() => setName(c.name), [c.name]);
-  useEffect(() => setCustom(c.color), [c.color]);
   const patch = async (body: Record<string, unknown>) => {
     await api('/api/data/categories', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id, ...body }) });
     onChange();
@@ -43,10 +42,11 @@ function CategoryRow({ c, onChange }: { c: Cat; onChange: () => void }) {
                 {row.colors.map((col) => <button key={col} className={`swatch ${col.toLowerCase() === c.color.toLowerCase() ? 'on' : ''}`} style={{ background: col }} onClick={() => { setOpen(false); patch({ color: col }); }} aria-label={col} title={col} />)}
               </div>
             ))}
-            <label className="swatches" style={{ alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <input type="color" value={custom} onChange={(e) => { const col = e.target.value; setCustom(col); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => patch({ color: col }), 500); }} style={{ width: 28, height: 24, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }} aria-label="Custom colour" />
-              <span className="faint" style={{ fontSize: 12 }}>Custom colour</span>
-            </label>
+            <div className="swatches" style={{ alignItems: 'center' }}>
+              <button className="swatch swatch-custom" onClick={() => setCustom(!custom)} aria-label="Custom colour" title="Custom colour" />
+              <button className="btn btn-ghost tag-btn" onClick={() => setCustom(!custom)}>Custom colour (wheel, HEX, RGB)</button>
+            </div>
+            {custom && <ColorPicker value={c.color} onCancel={() => setCustom(false)} onApply={(hex) => { setCustom(false); setOpen(false); patch({ color: hex }); }} />}
           </div>
         )}
       </td>
