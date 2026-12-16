@@ -132,12 +132,12 @@ export async function importTimeline(data: unknown, sinceMs?: number | null): Pr
   }
 
   const placesCreated: string[] = [];
-  const existing = await q<{ kind: string }>('select kind from place');
+  const existing = await q<{ kind: string }>(`select c.key as kind from place p join category c on c.id = p.category_id`);
   for (const kind of ['home', 'work'] as const) {
     if (existing.some((p) => p.kind === kind)) continue;
     const h = pickHint(hints, kind);
     if (h) {
-      await q('insert into place (name, kind, lat, lon, radius_m) values ($1, $2, $3, $4, $5)', [kind === 'home' ? 'Home' : 'Work', kind, h.lat, h.lon, kind === 'home' ? 100 : 200]);
+      await q(`insert into place (name, kind, lat, lon, radius_m, category_id) values ($1, $2, $3, $4, $5, (select id from category where key = $2))`, [kind === 'home' ? 'Home' : 'Work', kind, h.lat, h.lon, kind === 'home' ? 100 : 200]);
       placesCreated.push(kind);
     }
   }

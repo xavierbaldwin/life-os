@@ -2,12 +2,13 @@
 // MapLibre map: day trail coloured by activity, stops, tagged places. Free CARTO dark basemap (no key).
 import { useEffect, useRef } from 'react';
 import type { Map as MLMap, GeoJSONSource, LngLatBoundsLike, FilterSpecification } from 'maplibre-gl';
-import { LABEL_META, fmtClock, fmtDur, type Label } from './ui';
+import { fmtClock, fmtDur } from './ui';
 
 const STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
-export interface MapSeg { label: Label; start: number; end: number; placeName: string | null; lat: number | null; lon: number | null; coords: [number, number][]; distance_m: number }
-export interface MapPlace { id: number; name: string; kind: string; lat: number; lon: number; radius_m: number }
+/** line = a trail to draw (driving/walking); stop = a dot at lat/lon; none = not drawn. */
+export interface MapSeg { kind: 'line' | 'stop' | 'none'; color: string; name: string; start: number; end: number; lat: number | null; lon: number | null; coords: [number, number][] }
+export interface MapPlace { id: number; name: string; color: string; lat: number; lon: number; radius_m: number }
 
 function ring(lat: number, lon: number, r: number): [number, number][] {
   const out: [number, number][] = [];
@@ -29,21 +30,21 @@ export default function MapView({ segments = [], places = [], tz, hovered = null
   // build GeoJSON
   const data = () => {
     const { segments: segs, places: pls, pick: pk } = latest.current;
-    const lines = segs.map((s, i) => s.coords.length >= 2 && (s.label === 'driving' || s.label === 'walking' || s.label === 'unknown') ? {
-      type: 'Feature' as const, properties: { idx: i, color: LABEL_META[s.label].color }, geometry: { type: 'LineString' as const, coordinates: s.coords },
+    const lines = segs.map((s, i) => s.kind === 'line' && s.coords.length >= 2 ? {
+      type: 'Feature' as const, properties: { idx: i, color: s.color }, geometry: { type: 'LineString' as const, coordinates: s.coords },
     } : null).filter(<T,>(f: T | null): f is T => f !== null);
-    const stops = segs.map((s, i) => s.lat != null && s.lon != null && s.label !== 'driving' && s.label !== 'walking' && s.label !== 'unknown' ? {
+    const stops = segs.map((s, i) => s.kind === 'stop' && s.lat != null && s.lon != null ? {
       type: 'Feature' as const,
-      properties: { idx: i, color: LABEL_META[s.label].color, name: s.placeName || LABEL_META[s.label].name, mins: Math.round((s.end - s.start) / 60000), start: s.start, end: s.end },
+      properties: { idx: i, color: s.color, name: s.name, mins: Math.round((s.end - s.start) / 60000), start: s.start, end: s.end },
       geometry: { type: 'Point' as const, coordinates: [s.lon, s.lat] },
     } : null).filter(<T,>(f: T | null): f is T => f !== null);
     const placeFeats = pls.map((p) => ({
-      type: 'Feature' as const, properties: { name: p.name, color: p.kind === 'home' ? LABEL_META.home.color : p.kind === 'work' ? LABEL_META.work.color : LABEL_META.elsewhere.color },
+      type: 'Feature' as const, properties: { name: p.name, color: p.color },
       geometry: { type: 'Polygon' as const, coordinates: [ring(p.lat, p.lon, p.radius_m)] },
     }));
     if (pk) placeFeats.push({ type: 'Feature', properties: { name: 'New place', color: '#efefef' }, geometry: { type: 'Polygon', coordinates: [ring(pk.lat, pk.lon, pk.radius)] } });
     const placeDots = pls.map((p) => ({
-      type: 'Feature' as const, properties: { name: p.name, color: p.kind === 'home' ? LABEL_META.home.color : p.kind === 'work' ? LABEL_META.work.color : LABEL_META.elsewhere.color },
+      type: 'Feature' as const, properties: { name: p.name, color: p.color },
       geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] },
     }));
     if (pk) placeDots.push({ type: 'Feature', properties: { name: 'New place', color: '#efefef' }, geometry: { type: 'Point', coordinates: [pk.lon, pk.lat] } });
@@ -60,7 +61,7 @@ export default function MapView({ segments = [], places = [], tz, hovered = null
     if (!m) return;
     const { segments: segs, places: pls, pick: pk } = latest.current;
     const pts: [number, number][] = [];
-    segs.forEach((s) => { s.coords.forEach((c) => pts.push(c)); if (s.lon != null && s.lat != null) pts.push([s.lon, s.lat]); });
+    segs.forEach((s) => { if (s.kind === 'none') return; s.coords.forEach((c) => pts.push(c)); if (s.lon != null && s.lat != null) pts.push([s.lon, s.lat]); });
     if (!pts.length) pls.forEach((p) => pts.push([p.lon, p.lat]));
     if (pk) pts.push([pk.lon, pk.lat]);
     if (!pts.length) { m.jumpTo({ center: [-79.55, 43.65], zoom: 9 }); return; }

@@ -1,10 +1,10 @@
-// Turns a raw GPS trail into labelled segments: home / work / driving / walking / elsewhere / unknown.
+// Turns a raw GPS trail into labelled segments, then lays WHOOP sleep over the top.
 // Pure functions only — unit-tested in tests/classify.test.ts.
 
 import { haversine } from './geo.ts';
 
-export type Label = 'home' | 'work' | 'driving' | 'walking' | 'elsewhere' | 'unknown';
-export const LABELS: Label[] = ['home', 'work', 'driving', 'walking', 'elsewhere', 'unknown'];
+/** place = inside one of your tagged places (its category decides the bucket). */
+export type Label = 'place' | 'driving' | 'walking' | 'elsewhere' | 'unknown' | 'sleep';
 
 export interface GpsPoint {
   t: number; // epoch ms
@@ -18,7 +18,6 @@ export interface GpsPoint {
 export interface PlaceDef {
   id: number;
   name: string;
-  kind: 'home' | 'work' | 'other';
   lat: number;
   lon: number;
   radius_m: number;
@@ -38,22 +37,21 @@ export interface Segment {
 
 export interface Classified {
   segments: Segment[];
-  totals: Record<Label, number>; // minutes
   driving_m: number;
   walking_m: number;
 }
 
-const GAP_MS = 15 * 60_000; // longer than this between points = a gap
-const STILL_RADIUS_M = 300; // displacement across a gap that still counts as "didn't move"
-const MAX_EXTEND_MS = 18 * 3_600_000; // how long a stationary label may be extended into silence
+const GAP_MS = 15 * 60_000;
+const STILL_RADIUS_M = 300;
+const MAX_EXTEND_MS = 18 * 3_600_000;
 const DRIVE_MPS = 7; // ~25 km/h
 const FOOT_MPS = 0.9; // ~3 km/h
 const MIN_DUR: Record<Label, number> = {
   driving: 2 * 60_000,
   walking: 2 * 60_000,
   elsewhere: 6 * 60_000,
-  home: 4 * 60_000,
-  work: 4 * 60_000,
+  place: 4 * 60_000,
+  sleep: 1,
   unknown: 1,
 };
 
@@ -72,8 +70,7 @@ function placeFor(lat: number, lon: number, places: PlaceDef[]): PlaceDef | null
 
 function stationaryLabel(lat: number, lon: number, places: PlaceDef[]): { label: Label; placeId: number | null } {
   const pl = placeFor(lat, lon, places);
-  if (!pl) return { label: 'elsewhere', placeId: null };
-  return { label: pl.kind === 'other' ? 'elsewhere' : pl.kind, placeId: pl.id };
+  return pl ? { label: 'place', placeId: pl.id } : { label: 'elsewhere', placeId: null };
 }
 
 function pointLabel(p: GpsPoint, v: number | null, places: PlaceDef[]): { label: Label; placeId: number | null } {
@@ -86,12 +83,11 @@ function pointLabel(p: GpsPoint, v: number | null, places: PlaceDef[]): { label:
   const driving = (v !== null && v >= DRIVE_MPS) || (driveSignal && (v === null || v >= 1.5) && !(still && v !== null && v < 1));
   if (driving && !(pl && v !== null && v < 4)) return { label: 'driving', placeId: null };
 
-  // Inside home/work: walking around still counts as being there.
-  if (pl && pl.kind !== 'other') return { label: pl.kind, placeId: pl.id };
+  // Inside a tagged place: walking around still counts as being there.
+  if (pl) return { label: 'place', placeId: pl.id };
 
   const walking = footSignal || (!still && v !== null && v >= FOOT_MPS && v < DRIVE_MPS);
-  if (walking && !pl) return { label: 'walking', placeId: null };
-  if (pl) return { label: 'elsewhere', placeId: pl.id };
+  if (walking) return { label: 'walking', placeId: null };
   return { label: 'elsewhere', placeId: null };
 }
 
@@ -114,15 +110,13 @@ function prepare(raw: GpsPoint[], places: PlaceDef[]): P[] {
   });
 }
 
-function sameKey(a: Iv, b: Iv) {
-  return a.label === b.label && a.placeId === b.placeId;
-}
+const isMoving = (l: Label) => l === 'driving' || l === 'walking';
 
 function mergeAdjacent(ivs: Iv[]): Iv[] {
   const out: Iv[] = [];
   for (const iv of ivs) {
     const last = out[out.length - 1];
-    if (last && sameKey(last, iv) && last.e === iv.s) {
+    if (last && last.label === iv.label && last.placeId === iv.placeId && last.e === iv.s) {
       last.e = iv.e; last.dist += iv.dist; last.pts.push(...iv.pts);
     } else out.push({ ...iv, pts: iv.pts.slice() });
   }
@@ -148,14 +142,11 @@ function smooth(ivs: Iv[]): Iv[] {
       : prev.label === 'unknown' ? next : next.label === 'unknown' ? prev
       : (prev.e - prev.s) >= (next.e - next.s) ? prev : next;
     if (!target || target.label === 'unknown') { list[idx] = { ...iv, label: 'unknown', placeId: null }; list = mergeAdjacent(list); continue; }
-    // absorb: moving distance is kept only if the target is also a moving label
-    const moving = target.label === 'driving' || target.label === 'walking';
     const merged: Iv = {
       s: Math.min(target.s, iv.s), e: Math.max(target.e, iv.e), label: target.label, placeId: target.placeId,
-      dist: target.dist + (moving ? iv.dist : 0), pts: target === prev ? [...prev.pts, ...iv.pts] : [...iv.pts, ...next!.pts],
+      dist: target.dist + (isMoving(target.label) ? iv.dist : 0), pts: target === prev ? [...prev.pts, ...iv.pts] : [...iv.pts, ...next!.pts],
     };
-    const lo = target === prev ? idx - 1 : idx;
-    list.splice(lo, 2, merged);
+    list.splice(target === prev ? idx - 1 : idx, 2, merged);
     list = mergeAdjacent(list);
   }
   return list;
@@ -179,10 +170,9 @@ export function classify(raw: GpsPoint[], places: PlaceDef[], winStart: number, 
     const a = pts[i];
     const b = pts[i + 1];
     if (!b) {
-      // tail: extend a stationary state into silence, otherwise mark unknown after a short grace
       const s = a.t;
       if (s >= winEnd) break;
-      const stationary = a.label !== 'driving' && a.label !== 'walking';
+      const stationary = !isMoving(a.label);
       const st = stationary ? { label: a.label, placeId: a.placeId } : stationaryLabel(a.lat, a.lon, places);
       const holdUntil = Math.min(winEnd, s + (stationary ? MAX_EXTEND_MS : GAP_MS));
       ivs.push({ s, e: holdUntil, label: st.label, placeId: st.placeId, dist: 0, pts: [a] });
@@ -192,22 +182,19 @@ export function classify(raw: GpsPoint[], places: PlaceDef[], winStart: number, 
     const dt = b.t - a.t;
     const d = haversine(a.lat, a.lon, b.lat, b.lon);
     if (dt <= GAP_MS) {
-      const moving = a.label === 'driving' || a.label === 'walking';
-      ivs.push({ s: a.t, e: b.t, label: a.label, placeId: a.placeId, dist: moving ? d : 0, pts: [a] });
+      ivs.push({ s: a.t, e: b.t, label: a.label, placeId: a.placeId, dist: isMoving(a.label) ? d : 0, pts: [a] });
     } else if (d < STILL_RADIUS_M) {
       const st = stationaryLabel(b.lat, b.lon, places);
-      const label = a.label === 'driving' || a.label === 'walking' ? st.label : a.label;
-      const placeId = a.label === 'driving' || a.label === 'walking' ? st.placeId : a.placeId;
+      const label = isMoving(a.label) ? st.label : a.label;
+      const placeId = isMoving(a.label) ? st.placeId : a.placeId;
       ivs.push({ s: a.t, e: b.t, label, placeId, dist: 0, pts: [a] });
     } else {
-      // moved a meaningful distance with no data in between
       const avg = d / (dt / 1000);
       const label: Label = avg >= DRIVE_MPS && dt <= 3 * 3_600_000 ? 'driving' : 'unknown';
       ivs.push({ s: a.t, e: b.t, label, placeId: null, dist: label === 'driving' ? d : 0, pts: [a] });
     }
   }
 
-  // clip to window
   const clipped = ivs
     .map((iv) => ({ ...iv, s: Math.max(iv.s, winStart), e: Math.min(iv.e, winEnd) }))
     .filter((iv) => iv.e > iv.s);
@@ -217,11 +204,10 @@ export function classify(raw: GpsPoint[], places: PlaceDef[], winStart: number, 
   const placeById = new Map(places.map((p) => [p.id, p]));
   const segments: Segment[] = smoothed.map((iv) => {
     const inWin = iv.pts.filter((p) => p.t >= winStart - GAP_MS && p.t <= winEnd);
-    const stationary = iv.label !== 'driving' && iv.label !== 'walking' && iv.label !== 'unknown';
+    const stationary = iv.label === 'place' || iv.label === 'elsewhere';
     let lat: number | null = null;
     let lon: number | null = null;
     if (stationary && inWin.length) {
-      // median is robust to GPS jitter
       const la = inWin.map((p) => p.lat).sort((x, y) => x - y);
       const lo = inWin.map((p) => p.lon).sort((x, y) => x - y);
       lat = la[Math.floor(la.length / 2)];
@@ -229,27 +215,75 @@ export function classify(raw: GpsPoint[], places: PlaceDef[], winStart: number, 
     }
     const pl = iv.placeId != null ? placeById.get(iv.placeId) : undefined;
     return {
-      label: iv.label,
-      start: iv.s,
-      end: iv.e,
-      placeId: iv.placeId,
-      placeName: pl ? pl.name : null,
-      lat: pl ? pl.lat : lat,
-      lon: pl ? pl.lon : lon,
-      distance_m: Math.round(iv.dist),
+      label: iv.label, start: iv.s, end: iv.e, placeId: iv.placeId, placeName: pl ? pl.name : null,
+      lat: pl ? pl.lat : lat, lon: pl ? pl.lon : lon, distance_m: Math.round(iv.dist),
       coords: inWin.map((p) => [p.lon, p.lat] as [number, number]),
     };
   });
 
-  const totals = Object.fromEntries(LABELS.map((l) => [l, 0])) as Record<Label, number>;
-  let driving_m = 0;
-  let walking_m = 0;
+  return { segments, ...distances(segments) };
+}
+
+function distances(segments: Segment[]) {
+  let driving_m = 0, walking_m = 0;
   for (const s of segments) {
-    totals[s.label] += (s.end - s.start) / 60_000;
     if (s.label === 'driving') driving_m += s.distance_m;
     if (s.label === 'walking') walking_m += s.distance_m;
   }
-  for (const l of LABELS) totals[l] = Math.round(totals[l]);
+  return { driving_m: Math.round(driving_m), walking_m: Math.round(walking_m) };
+}
 
-  return { segments, totals, driving_m: Math.round(driving_m), walking_m: Math.round(walking_m) };
+export interface SleepSpan { start: number; end: number; nap?: boolean }
+
+/**
+ * Replaces whatever the GPS said during WHOOP sleeps with "sleep".
+ * Where you slept (the place under the sleep) is kept as placeId for context.
+ */
+export function overlaySleep(c: Classified, sleeps: SleepSpan[], winStart: number, winEnd: number): Classified {
+  const spans = sleeps
+    .map((s) => ({ start: Math.max(s.start, winStart), end: Math.min(s.end, winEnd) }))
+    .filter((s) => s.end - s.start >= 5 * 60_000)
+    .sort((a, b) => a.start - b.start);
+  if (!spans.length) return c;
+
+  const out: Segment[] = [];
+  for (const seg of c.segments) {
+    let pieces: { s: number; e: number }[] = [{ s: seg.start, e: seg.end }];
+    for (const sp of spans) {
+      const next: { s: number; e: number }[] = [];
+      for (const p of pieces) {
+        if (sp.end <= p.s || sp.start >= p.e) { next.push(p); continue; }
+        if (sp.start > p.s) next.push({ s: p.s, e: sp.start });
+        if (sp.end < p.e) next.push({ s: sp.end, e: p.e });
+      }
+      pieces = next;
+    }
+    const total = seg.end - seg.start || 1;
+    let first = true;
+    for (const p of pieces) {
+      if (p.e - p.s <= 0) continue;
+      const f = (p.e - p.s) / total;
+      out.push({ ...seg, start: p.s, end: p.e, distance_m: Math.round(seg.distance_m * f), coords: first ? seg.coords : [] });
+      first = false;
+    }
+  }
+  for (const sp of spans) {
+    // the stationary segment you were in when you fell asleep, for "slept at"
+    const under = c.segments.filter((s) => s.start < sp.end && s.end > sp.start && (s.label === 'place' || s.label === 'elsewhere'))
+      .sort((a, b) => (Math.min(b.end, sp.end) - Math.max(b.start, sp.start)) - (Math.min(a.end, sp.end) - Math.max(a.start, sp.start)))[0];
+    out.push({
+      label: 'sleep', start: sp.start, end: sp.end, placeId: under?.placeId ?? null, placeName: under?.placeName ?? null,
+      lat: under?.lat ?? null, lon: under?.lon ?? null, distance_m: 0, coords: [],
+    });
+  }
+  out.sort((a, b) => a.start - b.start);
+  // merge neighbours that ended up identical
+  const merged: Segment[] = [];
+  for (const s of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.label === s.label && last.placeId === s.placeId && last.end === s.start && s.label !== 'sleep') {
+      last.end = s.end; last.distance_m += s.distance_m; last.coords = [...last.coords, ...s.coords];
+    } else merged.push({ ...s });
+  }
+  return { segments: merged, ...distances(merged) };
 }

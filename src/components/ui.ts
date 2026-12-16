@@ -1,15 +1,26 @@
 // Shared client-side helpers: label colours, formatting.
-export type Label = 'home' | 'work' | 'driving' | 'walking' | 'elsewhere' | 'unknown';
+export interface Cat { id: number; key: string | null; name: string; color: string; sort: number; system: boolean }
 
-export const LABEL_META: Record<Label, { name: string; color: string; css: string }> = {
-  home: { name: 'Home', color: '#338ced', css: 'var(--c-home)' },
-  work: { name: 'Work', color: '#e76624', css: 'var(--c-work)' },
-  driving: { name: 'Driving', color: '#00a888', css: 'var(--c-driving)' },
-  walking: { name: 'Walking', color: '#d28e05', css: 'var(--c-walking)' },
-  elsewhere: { name: 'Elsewhere', color: '#e24d8b', css: 'var(--c-elsewhere)' },
-  unknown: { name: 'No data', color: '#34363a', css: 'var(--c-unknown)' },
-};
-export const LABEL_ORDER: Label[] = ['home', 'work', 'driving', 'walking', 'elsewhere', 'unknown'];
+export function catIndex(cats: Cat[]) {
+  const byId = new Map(cats.map((c) => [c.id, c]));
+  const byKey = new Map(cats.filter((c) => c.key).map((c) => [c.key!, c]));
+  return {
+    byId, byKey,
+    get: (id: number | string) => byId.get(Number(id)) ?? { id: -1, key: null, name: 'Other', color: '#a6abb4', sort: 999, system: false },
+    /** user-assignable categories for places */
+    placeCats: cats.filter((c) => !c.system),
+  };
+}
+
+/** Category ids ordered by total minutes, "No data" always last. */
+export function orderByTotal(totals: Record<string, number>, cats: Cat[]): Cat[] {
+  const ix = catIndex(cats);
+  return Object.entries(totals)
+    .filter(([, m]) => m > 0)
+    .map(([id, m]) => ({ c: ix.get(id), m }))
+    .sort((a, b) => (a.c.key === 'unknown' ? 1 : 0) - (b.c.key === 'unknown' ? 1 : 0) || b.m - a.m)
+    .map((x) => x.c);
+}
 
 export function fmtClock(t: number | string | Date, tz?: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true })

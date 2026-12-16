@@ -5,15 +5,14 @@ import { env } from '@/lib/env';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const [whoop, whoopSync, overland, counts, presets] = await Promise.all([
+  const [whoop, whoopSync, overland, counts] = await Promise.all([
     isConnected(),
     getKV('whoop_last_sync'),
     getKV('overland_last'),
-    one<{ points: string; first: string | null; food: string }>(
+    one<{ points: string; first: string | null; places: string }>(
       `select (select count(*) from location_point)::text points, (select min(ts) from location_point)::text first,
-              (select count(*) from food_entry)::text food`,
+              (select count(*) from place)::text places`,
     ),
-    one<{ n: string }>('select count(*)::text n from food_preset'),
   ]);
   const overlandEndpoint = `${env.appUrl}/api/overland`;
   return Response.json({
@@ -26,6 +25,6 @@ export async function GET() {
       setupUrl: `overland://setup?url=${encodeURIComponent(overlandEndpoint)}&token=${encodeURIComponent(env.ingestToken)}&device_id=iphone`,
     },
     mcpUrl: `${env.appUrl}/api/mcp/${env.mcpSecret}`,
-    counts: { points: Number(counts?.points || 0), firstPoint: counts?.first ?? null, food: Number(counts?.food || 0), usuals: Number(presets?.n || 0) },
+    counts: { points: Number(counts?.points || 0), firstPoint: counts?.first ?? null, places: Number(counts?.places || 0) },
   });
 }

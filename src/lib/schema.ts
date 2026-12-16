@@ -124,32 +124,32 @@ create table if not exists whoop_workout (
 );
 create index if not exists whoop_workout_start on whoop_workout (start_at);
 
--- Food --------------------------------------------------------------------
-create table if not exists food_entry (
+-- Categories: what your time is spent on -------------------------------
+create table if not exists category (
   id serial primary key,
-  eaten_at timestamptz not null default now(),
-  description text not null,
-  meal text check (meal in ('breakfast','lunch','dinner','snack','drink')),
-  calories real,
-  protein_g real,
-  carbs_g real,
-  fat_g real,
-  source text not null default 'claude',
-  confidence text check (confidence in ('label','estimate')),
-  notes text,
+  key text unique,
+  name text not null,
+  color text not null,
+  sort int not null default 100,
+  system boolean not null default false,
   created_at timestamptz not null default now()
 );
-create index if not exists food_entry_eaten on food_entry (eaten_at);
+insert into category (key, name, color, sort, system) values
+  ('sleep', 'Sleep', '#9887ef', 0, true),
+  ('home', 'Home', '#00a888', 10, false),
+  ('work', 'Work', '#e24d8b', 20, false),
+  ('gym', 'Gym', '#e76624', 30, false),
+  ('social', 'Social', '#0aac23', 40, false),
+  ('food', 'Food & drink', '#eb6263', 50, false),
+  ('other', 'Other places', '#a6abb4', 60, false),
+  ('driving', 'Driving', '#338ced', 80, true),
+  ('walking', 'Walking', '#d28e05', 85, true),
+  ('elsewhere', 'Unlabelled', '#5c6068', 90, true),
+  ('unknown', 'No data', '#2b2d31', 99, true)
+on conflict (key) do nothing;
 
-create table if not exists food_preset (
-  id serial primary key,
-  name text not null unique,
-  description text not null,
-  calories real,
-  protein_g real,
-  carbs_g real,
-  fat_g real,
-  meal text,
-  created_at timestamptz not null default now()
-);
+alter table place add column if not exists category_id int references category(id) on delete set null;
+update place set category_id = (select id from category c where c.key = place.kind)
+  where category_id is null and kind in ('home', 'work');
+update place set category_id = (select id from category c where c.key = 'other') where category_id is null;
 `;

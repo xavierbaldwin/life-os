@@ -10,11 +10,13 @@ export default function TopBar({ right }: { right?: React.ReactNode }) {
   return (
     <header className="topbar">
       <div className="topbar-inner">
-        <Link href="/" className="brand"><span className="brand-dot" />Life OS</Link>
+        <Link href="/" className="brand"><span className="brand-dot" /><span className="hide-sm">Life OS</span></Link>
         <nav className="tabs">
           {tab('/', 'Day', '/day')}
-          {tab('/trends', 'Trends', '/trends')}
-          {tab('/settings', 'Settings', '/settings')}
+          {tab('/time', 'Time', '/time')}
+          {tab('/body', 'Body', '/body')}
+          {tab('/places', 'Places', '/places')}
+          {tab('/settings', 'Setup', '/settings')}
         </nav>
         <div className="spacer" />
         {right}

@@ -1,13 +1,13 @@
 # Life OS
 
-A personal dashboard for your day: WHOOP recovery, sleep and strain; a full GPS trail labelled as home, work, driving, walking or elsewhere; and a food log with calories and macros that you fill in by texting Claude.
+A personal "where does my time go" tracker. Every minute of the day lands in a category — Sleep (from WHOOP), your tagged places (Home, Work, Gym, Social, Food & drink, or your own), Driving, Walking, Unlabelled stops, or No data — built automatically from your iPhone's GPS trail and your WHOOP. WHOOP recovery, HRV, sleep and strain have their own Body view.
 
 It's one Next.js app plus Postgres, hosted on Railway (about US$5/month).
 
 ```
 iPhone (Overland) ──GPS batches──▶ /api/overland ─┐
 WHOOP ──webhooks + hourly pull──▶ /api/whoop/*   ├──▶ Postgres ──▶ Viewer (Day / Trends / Settings)
-Claude ──"had a burrito bowl"──▶ /api/mcp/<secret>┘                  ▲
+Claude ──"where did my week go?"──▶ /api/mcp/<secret>┘               ▲
 Google Timeline export (one-time) ──▶ Settings upload ──────────────┘
 ```
 
@@ -56,39 +56,37 @@ Tables are created automatically on first boot. Open the URL and sign in.
 5. **History (optional)**: export it from Google Maps (profile picture → Settings → Personal content → Export Timeline data) and upload it on Settings. If you haven't tagged Home and Work yet, the import tags them from Google's own labels.
 
 ## Using it
-Talk to Claude normally:
-- "Had a large chicken burrito bowl and a Coke Zero"
-- "2 eggs, 2 toast, black coffee at 6am"
-- "Save my Tim's order as 'tims': large double-double + everything bagel, 620 cal, 14p 88c 24f"
-- "Log tims"
-- "That bowl was actually a regular, fix it"
-- "How did my sleep line up with calories this week?" (uses `get_trends`)
-- "Tag where I am as Gym" (uses `tag_place`)
+- **Day**: a 24-hour bar of what you did, a ranked list of hours per category, the map, and a timeline. Untagged stops have a **Tag** button.
+- **Time**: your average day over 7/14/30/90 days (weekdays or weekends only if you like), a day-by-day grid of 24-hour bars, hours per day, top places, and untagged spots worth tagging. Click a category to focus it everywhere. Averages only count days with 6h+ of data.
+- **Body**: WHOOP recovery, HRV, resting HR, sleep, sleep performance, strain.
+- **Places**: tag places by clicking the map or "Tag where I am"; add, rename and recolour categories.
+- **Claude**: "where did my time go this week?", "how many hours did I work vs sleep?", "tag where I am as Gym".
 
-The viewer refreshes Today every 2 minutes. ← and → switch days.
-
-## How the activity labels work
-`src/lib/classify.ts` turns GPS points into segments:
-- **Home / Work**: inside a tagged place's radius, including walking around inside it.
+## How the categories work
+`src/lib/classify.ts` turns GPS points into segments, then lays WHOOP sleeps (naps included) on top:
+- **Sleep**: any time WHOOP says you were asleep, whatever the GPS says.
+- **A tagged place** (its category): inside the place's radius, including walking around inside it.
 - **Driving**: iOS motion says driving, or speed is at least 25 km/h.
 - **Walking**: iOS motion says walking, running or cycling, or speed is about 3–25 km/h outside a place.
-- **Elsewhere**: stationary anywhere else. Stops of 10+ minutes get a name from OpenStreetMap.
-- **No data**: the tracker was silent and you moved in between.
+- **Unlabelled**: stationary somewhere you haven't tagged. Stops of 10+ minutes get a name from OpenStreetMap.
+- **No data**: the tracker was silent and you moved in between, or before tracking started.
 
-Segments shorter than a few minutes are absorbed into their neighbours, so a red light doesn't count as a stop. Past days are computed once and cached. Tagging or removing a place recomputes them. Tests: `npm test`.
+Short blips are absorbed into their neighbours, so a red light doesn't count as a stop. Past days are computed once and cached; tagging a place or changing a category recalculates them. Tests: `npm test`.
 
 ## Project map
 ```
 src/lib/
-  classify.ts         GPS → labelled segments (pure, unit-tested)
+  classify.ts         GPS → labelled segments + WHOOP sleep overlay (pure, unit-tested)
+  categories.ts       categories and places
+  timeuse.ts          time-by-category over a range, place suggestions, WHOOP trends
   whoop.ts            OAuth, token refresh, v2 sync, webhook signature check
   overland.ts         Overland batch ingest
   timeline-import.ts  Google Timeline (iOS / Android / old Takeout) import
-  mcp.ts              Claude connector (MCP over HTTP): food + read tools
-  day.ts / trends.ts  payloads for the viewer and Claude
+  mcp.ts              Claude connector (MCP over HTTP): time, day, body, places
+  day.ts              one day's payload for the viewer and Claude
   schema.ts           all tables (idempotent, runs on boot)
 src/app/api/          route handlers
-src/components/       DayView, TrendsView, SettingsView, MapView, Ribbon, charts
+src/components/       DayView, TimeView, BodyView, PlacesView, SettingsView, TagDialog, MapView, Ribbon, charts
 ```
 
 ## Security notes

@@ -3,24 +3,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import TopBar from './TopBar';
-import Ribbon from './Ribbon';
-import MapView from './MapView';
+import Ribbon, { type RibbonSeg } from './Ribbon';
+import MapView, { type MapSeg } from './MapView';
+import Breakdown from './Breakdown';
+import TagDialog, { type TagTarget } from './TagDialog';
 import type { DayPayload } from '@/lib/day';
-import { LABEL_META, LABEL_ORDER, addDays, api, fmtClock, fmtDur, fmtHours, fmtKm, fmtNum, longDate, recoveryStatus, todayIn } from './ui';
+import { addDays, api, catIndex, fmtClock, fmtDur, fmtHours, fmtKm, fmtNum, longDate, orderByTotal, recoveryStatus, todayIn } from './ui';
 
-type Entry = DayPayload['food']['entries'][number];
-
-function RecoveryRing({ score }: { score: number | null }) {
+function RecoveryRing({ score, size = 52 }: { score: number | null; size?: number }) {
   const st = recoveryStatus(score);
-  const r = 26, c = 2 * Math.PI * r;
+  const r = size / 2 - 5, c = 2 * Math.PI * r;
   const f = score == null ? 0 : Math.max(0, Math.min(100, score)) / 100;
   return (
-    <svg width={68} height={68} viewBox="0 0 68 68" aria-hidden>
-      <circle cx={34} cy={34} r={r} fill="none" stroke="var(--surface-3)" strokeWidth={7} />
-      {score != null && (
-        <circle cx={34} cy={34} r={r} fill="none" stroke={st!.color} strokeWidth={7} strokeLinecap="round"
-          strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 34 34)" />
-      )}
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--surface-3)" strokeWidth={6} />
+      {score != null && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={st!.color} strokeWidth={6} strokeLinecap="round" strokeDasharray={`${c * f} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
     </svg>
   );
 }
@@ -35,7 +32,7 @@ function StageBar({ s }: { s: NonNullable<DayPayload['whoop']['sleep']> }) {
   const tot = parts.reduce((a, p) => a + p.v, 0) || 1;
   return (
     <div>
-      <div style={{ display: 'flex', gap: 2, height: 10, borderRadius: 5, overflow: 'hidden', marginTop: 10 }}>
+      <div style={{ display: 'flex', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden', marginTop: 10 }}>
         {parts.map((p) => p.v > 0 && <div key={p.k} title={`${p.k} ${fmtHours(p.v)}`} style={{ width: `${(p.v / tot) * 100}%`, background: p.c }} />)}
       </div>
       <div className="legend" style={{ marginTop: 8 }}>
@@ -45,61 +42,14 @@ function StageBar({ s }: { s: NonNullable<DayPayload['whoop']['sleep']> }) {
   );
 }
 
-function MacroRow({ label, g, kcalPer, total, color }: { label: string; g: number; kcalPer: number; total: number; color: string }) {
-  const pct = total > 0 ? (g * kcalPer) / total : 0;
-  return (
-    <div className="macro-row">
-      <span className="muted">{label}</span>
-      <div className="macro-track"><div className="macro-fill" style={{ width: `${Math.min(100, pct * 100)}%`, background: color }} /></div>
-      <span className="tnum" style={{ textAlign: 'right' }}><b>{g}g</b> <span className="faint">{Math.round(pct * 100)}%</span></span>
-    </div>
-  );
-}
-
-function AddFood({ date, tz, onAdded }: { date: string; tz: string; onAdded: () => void }) {
-  const [f, setF] = useState({ description: '', calories: '', protein_g: '', carbs_g: '', fat_g: '', time: '' });
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!f.description.trim()) return;
-    setBusy(true); setErr('');
-    try {
-      const isToday = date === todayIn(tz);
-      const eaten_at = f.time ? `${date}T${f.time}` : isToday ? undefined : `${date}T12:00`;
-      await api('/api/data/food', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        description: f.description, eaten_at,
-        calories: f.calories || null, protein_g: f.protein_g || null, carbs_g: f.carbs_g || null, fat_g: f.fat_g || null,
-      }) });
-      setF({ description: '', calories: '', protein_g: '', carbs_g: '', fat_g: '', time: '' });
-      onAdded();
-    } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
-  };
-  return (
-    <form onSubmit={submit} style={{ marginTop: 14, display: 'grid', gap: 8 }}>
-      <div className="field-row">
-        <input className="input" style={{ flex: '3 1 200px' }} placeholder="Add food manually (Claude does this for you)" value={f.description} onChange={set('description')} />
-        <input className="input" type="time" value={f.time} onChange={set('time')} aria-label="Time" />
-      </div>
-      <div className="field-row">
-        <input className="input" inputMode="decimal" placeholder="kcal" value={f.calories} onChange={set('calories')} />
-        <input className="input" inputMode="decimal" placeholder="Protein g" value={f.protein_g} onChange={set('protein_g')} />
-        <input className="input" inputMode="decimal" placeholder="Carbs g" value={f.carbs_g} onChange={set('carbs_g')} />
-        <input className="input" inputMode="decimal" placeholder="Fat g" value={f.fat_g} onChange={set('fat_g')} />
-        <button className="btn" disabled={busy || !f.description.trim()}>Add</button>
-      </div>
-      {err && <div className="notice err">{err}</div>}
-    </form>
-  );
-}
-
 export default function DayView({ date }: { date: string }) {
   const router = useRouter();
   const [d, setD] = useState<DayPayload | null>(null);
   const [err, setErr] = useState('');
-  const [hovered, setHovered] = useState<number | null>(null);
-  const [updated, setUpdated] = useState<number>(0);
+  const [hoverSeg, setHoverSeg] = useState<number | null>(null);
+  const [hoverCat, setHoverCat] = useState<number | null>(null);
+  const [updated, setUpdated] = useState(0);
+  const [tag, setTag] = useState<TagTarget | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -116,54 +66,50 @@ export default function DayView({ date }: { date: string }) {
     document.addEventListener('visibilitychange', vis);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', vis); };
   }, [d?.isToday, load]);
-
-  // keyboard: ← → to change day
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if ((e.target as HTMLElement)?.tagName === 'INPUT' || tag) return;
       if (e.key === 'ArrowLeft') router.push(`/day/${addDays(date, -1)}`);
       if (e.key === 'ArrowRight' && d && !d.isToday) router.push(`/day/${addDays(date, 1)}`);
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [date, d, router]);
+  }, [date, d, router, tag]);
 
+  const ix = useMemo(() => catIndex(d?.categories ?? []), [d]);
   const tz = d?.tz;
-  const timeline = useMemo(() => {
-    if (!d) return [];
-    type Item = { t: number; kind: 'seg' | 'food' | 'workout'; idx?: number; node: React.ReactNode; color: string; title: string; sub?: string; right?: string };
-    const items: Item[] = [];
-    d.activity.segments.forEach((s, i) => {
-      const mins = (s.end - s.start) / 60_000;
-      if (s.label === 'unknown' && mins < 20) return;
-      const meta = LABEL_META[s.label];
-      const title = s.label === 'driving' || s.label === 'walking' ? meta.name : s.placeName || meta.name;
-      const sub = s.label === 'driving' || s.label === 'walking' ? fmtKm(s.distance_m) : s.label === 'elsewhere' && s.placeName ? 'Stop' : s.label === 'unknown' ? 'Tracker silent' : undefined;
-      items.push({ t: s.start, kind: 'seg', idx: i, color: meta.color, title, sub, right: fmtDur(mins), node: null });
-    });
-    d.food.entries.forEach((e) => items.push({
-      t: new Date(e.eaten_at).getTime(), kind: 'food', color: 'transparent', title: e.description,
-      sub: `${e.meal ?? 'food'} · P ${fmtNum(e.protein_g)} · C ${fmtNum(e.carbs_g)} · F ${fmtNum(e.fat_g)}`, right: `${fmtNum(e.calories)} kcal`, node: null,
-    }));
-    d.whoop.workouts.forEach((w) => items.push({
-      t: new Date(w.start).getTime(), kind: 'workout', color: 'transparent', title: w.sport,
-      sub: `Strain ${w.strain ?? '–'} · avg HR ${w.avg_hr ?? '–'}`, right: fmtDur((new Date(w.end).getTime() - new Date(w.start).getTime()) / 60_000), node: null,
-    }));
-    return items.sort((a, b) => a.t - b.t);
-  }, [d]);
 
-  const delFood = async (e: Entry) => {
-    if (!confirm(`Delete "${e.description}"?`)) return;
-    await api(`/api/data/food?id=${e.id}`, { method: 'DELETE' });
-    load();
-  };
+  const segTitle = useCallback((s: DayPayload['activity']['segments'][number]) => {
+    const c = ix.get(s.categoryId);
+    if (s.label === 'sleep') return 'Sleep';
+    if (s.label === 'place') return s.placeName || c.name;
+    if (s.label === 'elsewhere') return s.placeName || 'Unlabelled stop';
+    return c.name;
+  }, [ix]);
+
+  const ribbon: RibbonSeg[] = useMemo(() => (d?.activity.segments ?? []).map((s) => {
+    const c = ix.get(s.categoryId);
+    const title = segTitle(s);
+    return { start: s.start, end: s.end, color: c.color, title, sub: title !== c.name ? c.name : undefined };
+  }), [d, ix, segTitle]);
+
+  const mapSegs: MapSeg[] = useMemo(() => (d?.activity.segments ?? []).map((s) => ({
+    kind: s.label === 'driving' || s.label === 'walking' || (s.label === 'unknown' && s.coords.length > 1) ? 'line' : (s.label === 'place' || s.label === 'elsewhere') ? 'stop' : 'none',
+    color: ix.get(s.categoryId).color, name: segTitle(s), start: s.start, end: s.end, lat: s.lat, lon: s.lon, coords: s.coords,
+  })), [d, ix, segTitle]);
+
+  const mapPlaces = useMemo(() => (d?.places ?? []).map((p) => ({ ...p, color: ix.get(p.category_id ?? -1).color })), [d, ix]);
+
+  const elapsed = d ? (Math.min(Date.now(), Date.parse(d.end)) - Date.parse(d.start)) / 60_000 : 0;
+  const rows = d ? orderByTotal(d.activity.totals, d.categories).map((c) => ({ id: c.id, name: c.name, color: c.color, minutes: d.activity.totals[c.id] })) : [];
+  const tracked = rows.filter((r) => ix.get(r.id).key !== 'unknown').reduce((a, r) => a + r.minutes, 0);
+  const hoverIdx = hoverSeg ?? null;
+  const ribbonHover = hoverCat != null && d ? null : hoverIdx;
 
   const prev = addDays(date, -1);
   const next = addDays(date, 1);
   const w = d?.whoop;
   const rs = recoveryStatus(w?.recovery);
-  const ft = d?.food.totals;
-  const t = d?.activity.totals;
 
   return (
     <>
@@ -172,7 +118,7 @@ export default function DayView({ date }: { date: string }) {
         <div className="page-head">
           <Link className="btn btn-icon" href={`/day/${prev}`} aria-label="Previous day">‹</Link>
           <h1 className="page-title">{d?.isToday ? 'Today' : longDate(date)}</h1>
-          {d?.isToday && <span className="page-sub">{longDate(date)}</span>}
+          {d?.isToday && <span className="page-sub hide-sm">{longDate(date)}</span>}
           {d && !d.isToday && <Link className="btn btn-icon" href={`/day/${next}`} aria-label="Next day">›</Link>}
           <div className="spacer" />
           <input type="date" className="input" style={{ width: 'auto' }} value={date} max={todayIn(tz)} onChange={(e) => e.target.value && router.push(`/day/${e.target.value}`)} aria-label="Pick a date" />
@@ -180,171 +126,107 @@ export default function DayView({ date }: { date: string }) {
         </div>
 
         {err && <div className="notice err" style={{ marginBottom: 14 }}>Couldn’t load: {err}</div>}
-        {!d && !err && (
-          <div className="grid" style={{ gap: 14 }}>
-            <div className="grid grid-4">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 120 }} />)}</div>
-            <div className="skeleton" style={{ height: 110 }} />
-            <div className="skeleton" style={{ height: 520 }} />
-          </div>
-        )}
+        {!d && !err && <div className="grid" style={{ gap: 14 }}><div className="skeleton" style={{ height: 300 }} /><div className="skeleton" style={{ height: 520 }} /></div>}
 
-        {d && w && ft && t && (
+        {d && w && (
           <div className="grid" style={{ gap: 14 }}>
-            {/* ---- tiles ---- */}
-            <section className="grid grid-4">
-              <div className="card">
-                <div className="card-head"><h2 className="card-title">Recovery</h2>{rs && <span className="pill"><span className="status-ico" style={{ color: rs.color }}>{rs.ico}</span>{rs.label}</span>}</div>
-                {w.recovery != null ? (
-                  <div className="stat">
-                    <RecoveryRing score={w.recovery} />
-                    <div>
-                      <div className="stat-value">{Math.round(w.recovery)}<span className="stat-unit">%</span></div>
-                      <div className="stat-sub">HRV {fmtNum(w.hrv_ms)} ms · RHR {fmtNum(w.resting_hr)}</div>
+            {/* ---- hero: where the hours went ---- */}
+            <section className="card" style={{ padding: 20 }}>
+              <div className="card-head">
+                <h2 className="hero-title" style={{ margin: 0 }}>Where {d.isToday ? 'today is going' : 'the day went'}</h2>
+                <span className="card-meta">{fmtDur(tracked)} tracked{d.isToday ? ` of ${fmtDur(elapsed)} so far` : ''} · {fmtKm(d.activity.driving_m)} driven · {fmtKm(d.activity.walking_m)} walked</span>
+              </div>
+              <Ribbon segments={ribbon} dayStart={Date.parse(d.start)} dayEnd={Date.parse(d.end)} tz={d.tz} showNow={d.isToday}
+                height={52} hovered={ribbonHover} onHover={(i) => { setHoverSeg(i); setHoverCat(null); }}
+                isDim={hoverCat != null ? (i) => d.activity.segments[i]?.categoryId !== hoverCat : undefined} />
+              <div className="grid grid-main" style={{ marginTop: 16, alignItems: 'start' }}>
+                <Breakdown rows={rows} total={elapsed} hovered={hoverCat} onHover={setHoverCat} />
+                <div className="mini-grid">
+                  <div className="mini">
+                    <div className="mini-lbl">Recovery {rs && <span className="status-ico" style={{ color: rs.color }}>{rs.ico}</span>}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <RecoveryRing score={w.recovery} />
+                      <div><div className="mini-val">{w.recovery != null ? `${Math.round(w.recovery)}%` : '–'}</div><div className="faint" style={{ fontSize: 12 }}>HRV {fmtNum(w.hrv_ms)} · RHR {fmtNum(w.resting_hr)}</div></div>
                     </div>
                   </div>
-                ) : <div className="stat-empty">No recovery for this day.</div>}
-              </div>
-
-              <div className="card">
-                <div className="card-head"><h2 className="card-title">Sleep</h2>{w.sleep && <span className="card-meta">{fmtClock(w.sleep.start, tz)} – {fmtClock(w.sleep.end, tz)}</span>}</div>
-                {w.sleep ? (
-                  <>
-                    <div className="stat-value">{fmtHours(w.sleep.asleep_h)}<span className="stat-unit">asleep</span></div>
-                    <div className="stat-sub">Performance {fmtNum(w.sleep.performance_pct)}% · Efficiency {fmtNum(w.sleep.efficiency_pct)}%</div>
-                    <StageBar s={w.sleep} />
-                  </>
-                ) : <div className="stat-empty">No sleep recorded.</div>}
-              </div>
-
-              <div className="card">
-                <div className="card-head"><h2 className="card-title">Strain</h2>{w.kilojoule != null && <span className="card-meta">{fmtNum(w.kilojoule / 4.184)} kcal burned</span>}</div>
-                {w.strain != null ? (
-                  <>
-                    <div className="stat-value">{w.strain.toFixed(1)}<span className="stat-unit">/ 21</span></div>
-                    <div className="macro-track" style={{ marginTop: 12, height: 10 }}>
-                      <div className="macro-fill" style={{ width: `${(w.strain / 21) * 100}%`, background: 'var(--accent)' }} />
-                    </div>
-                    <div className="stat-sub" style={{ marginTop: 8 }}>Avg HR {fmtNum(w.avg_hr)} · Max {fmtNum(w.max_hr)}{w.workouts.length ? ` · ${w.workouts.length} workout${w.workouts.length > 1 ? 's' : ''}` : ''}</div>
-                  </>
-                ) : <div className="stat-empty">No strain yet.</div>}
-              </div>
-
-              <div className="card">
-                <div className="card-head"><h2 className="card-title">Fuel</h2><span className="card-meta">{ft.count} item{ft.count === 1 ? '' : 's'}</span></div>
-                <div className="stat-value">{fmtNum(ft.calories)}<span className="stat-unit">kcal</span></div>
-                {w.kilojoule != null && ft.calories > 0 && (
-                  <div className="stat-sub">{ft.calories - Math.round(w.kilojoule / 4.184) >= 0 ? '+' : '−'}{fmtNum(Math.abs(ft.calories - Math.round(w.kilojoule / 4.184)))} vs burned</div>
-                )}
-                <div className="kv">
-                  <div><b>{ft.protein_g}g</b>Protein</div>
-                  <div><b>{ft.carbs_g}g</b>Carbs</div>
-                  <div><b>{ft.fat_g}g</b>Fat</div>
+                  <div className="mini">
+                    <div className="mini-lbl">Slept</div>
+                    <div className="mini-val">{w.sleep ? fmtHours(w.sleep.asleep_h) : '–'}</div>
+                    <div className="faint" style={{ fontSize: 12 }}>{w.sleep ? `${fmtClock(w.sleep.start, tz)} – ${fmtClock(w.sleep.end, tz)} · ${fmtNum(w.sleep.performance_pct)}%` : 'No sleep recorded'}</div>
+                  </div>
+                  <div className="mini">
+                    <div className="mini-lbl">Strain</div>
+                    <div className="mini-val">{w.strain != null ? w.strain.toFixed(1) : '–'}</div>
+                    <div className="macro-track" style={{ marginTop: 6, height: 6 }}><div className="macro-fill" style={{ width: `${((w.strain ?? 0) / 21) * 100}%`, background: 'var(--accent)' }} /></div>
+                  </div>
+                  <div className="mini">
+                    <div className="mini-lbl">Places</div>
+                    <div className="mini-val">{new Set(d.activity.stops.map((s) => s.placeId ?? `${s.lat.toFixed(3)},${s.lon.toFixed(3)}`)).size}</div>
+                    <div className="faint" style={{ fontSize: 12 }}>{d.activity.stops.filter((s) => s.label === 'elsewhere').length} unlabelled</div>
+                  </div>
                 </div>
-              </div>
-            </section>
-
-            {/* ---- 24h ribbon ---- */}
-            <section className="card">
-              <div className="card-head">
-                <h2 className="card-title">Your day</h2>
-                <span className="card-meta">{fmtKm(d.activity.driving_m)} driven · {fmtKm(d.activity.walking_m)} walked · {fmtNum(d.activity.pointCount)} GPS points</span>
-              </div>
-              <Ribbon segments={d.activity.segments} dayStart={Date.parse(d.start)} dayEnd={Date.parse(d.end)} tz={d.tz} isToday={d.isToday} hovered={hovered} onHover={setHovered} />
-              <div className="legend">
-                {LABEL_ORDER.filter((l) => t[l] > 0).map((l) => (
-                  <span key={l} className="legend-item"><span className="dot" style={{ background: LABEL_META[l].color }} />{LABEL_META[l].name} <b className="tnum">{fmtDur(t[l])}</b></span>
-                ))}
               </div>
             </section>
 
             {/* ---- map + timeline ---- */}
             <section className="grid grid-main">
               <div className="card map-card">
-                <MapView segments={d.activity.segments} places={d.places} tz={d.tz} hovered={hovered} onHover={setHovered} fitKey={d.date + d.activity.pointCount} />
+                <MapView segments={mapSegs} places={mapPlaces} tz={d.tz} hovered={hoverIdx} onHover={setHoverSeg} fitKey={d.date + d.activity.pointCount} />
               </div>
               <div className="card">
-                <div className="card-head"><h2 className="card-title">Timeline</h2><span className="card-meta">{d.activity.stops.length} stops</span></div>
-                {timeline.length === 0 ? <div className="stat-empty">Nothing recorded yet.</div> : (
-                  <ul className="tl">
-                    {timeline.map((it, i) => (
-                      <li key={i} className={it.idx != null && it.idx === hovered ? 'hl' : ''}
-                        onMouseEnter={() => it.idx != null && setHovered(it.idx)} onMouseLeave={() => setHovered(null)}>
-                        <span className="t tnum">{fmtClock(it.t, tz)}</span>
-                        {it.kind === 'seg' ? <span className="bar" style={{ background: it.color }} /> : it.kind === 'food'
-                          ? <span className="food-ico" title="Food" /> : <span className="food-ico" style={{ borderRadius: '50%', borderColor: 'var(--accent)' }} title="Workout" />}
-                        <span><div className="title">{it.title}</div>{it.sub && <div className="sub">{it.sub}</div>}</span>
-                        <span className="right tnum">{it.right}</span>
+                <div className="card-head"><h2 className="card-title">Timeline</h2><span className="card-meta">Tag a stop to count it</span></div>
+                <ul className="tl">
+                  {d.activity.segments.map((s, i) => {
+                    const mins = (s.end - s.start) / 60_000;
+                    if (mins < 3 || (s.label === 'unknown' && mins < 20)) return null;
+                    const c = ix.get(s.categoryId);
+                    const title = segTitle(s);
+                    const sub = s.label === 'driving' || s.label === 'walking' ? fmtKm(s.distance_m)
+                      : s.label === 'sleep' ? (s.placeName ? `WHOOP · at ${s.placeName}` : 'WHOOP')
+                      : s.label === 'place' ? (title !== c.name ? c.name : null) : s.label === 'unknown' ? 'Tracker silent' : null;
+                    const taggable = s.label === 'elsewhere' && s.lat != null && mins >= 5;
+                    return (
+                      <li key={i} className={hoverIdx === i || hoverCat === s.categoryId ? 'hl' : ''} onMouseEnter={() => setHoverSeg(i)} onMouseLeave={() => setHoverSeg(null)}>
+                        <span className="t tnum">{fmtClock(s.start, tz)}</span>
+                        <span className="bar" style={{ background: c.color }} />
+                        <span><div className="title">{title}</div>{sub && <div className="sub">{sub}</div>}</span>
+                        <span className="right tnum">
+                          {fmtDur(mins)}
+                          {taggable && <div><button className="btn tag-btn" style={{ marginTop: 4 }} onClick={() => setTag({ name: s.placeName?.split(',')[0] || '', lat: s.lat!, lon: s.lon! })}>Tag</button></div>}
+                        </span>
                       </li>
-                    ))}
-                  </ul>
-                )}
+                    );
+                  })}
+                </ul>
               </div>
             </section>
 
-            {/* ---- food + body ---- */}
-            <section className="grid grid-main">
+            {/* ---- body detail ---- */}
+            <section className="grid grid-2">
               <div className="card">
-                <div className="card-head"><h2 className="card-title">Food</h2><span className="card-meta">Text Claude what you ate; it lands here</span></div>
-                <MacroRow label="Protein" g={ft.protein_g} kcalPer={4} total={ft.calories} color="var(--c-protein)" />
-                <MacroRow label="Carbs" g={ft.carbs_g} kcalPer={4} total={ft.calories} color="var(--c-carbs)" />
-                <MacroRow label="Fat" g={ft.fat_g} kcalPer={9} total={ft.calories} color="var(--c-fat)" />
-                {d.food.entries.length > 0 && (
-                  <div style={{ overflowX: 'auto', marginTop: 10 }}>
-                    <table className="table">
-                      <thead><tr><th>Time</th><th>Item</th><th className="num">kcal</th><th className="num hide-sm">P</th><th className="num hide-sm">C</th><th className="num hide-sm">F</th><th /></tr></thead>
-                      <tbody>
-                        {d.food.entries.map((e) => (
-                          <tr key={e.id}>
-                            <td className="muted tnum" style={{ whiteSpace: 'nowrap' }}>{fmtClock(e.eaten_at, tz)}</td>
-                            <td>{e.description}{e.confidence === 'estimate' && <span className="est">est</span>}<div className="faint" style={{ fontSize: 12 }}>{e.meal}<span className="show-sm"> · P {fmtNum(e.protein_g)} · C {fmtNum(e.carbs_g)} · F {fmtNum(e.fat_g)}</span></div></td>
-                            <td className="num">{fmtNum(e.calories)}</td>
-                            <td className="num hide-sm">{fmtNum(e.protein_g)}</td>
-                            <td className="num hide-sm">{fmtNum(e.carbs_g)}</td>
-                            <td className="num hide-sm">{fmtNum(e.fat_g)}</td>
-                            <td className="num"><button className="btn btn-ghost btn-icon" onClick={() => delFood(e)} aria-label="Delete">×</button></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                <AddFood date={date} tz={d.tz} onAdded={load} />
+                <div className="card-head"><h2 className="card-title">Sleep</h2>{w.sleep && <span className="card-meta">Efficiency {fmtNum(w.sleep.efficiency_pct)}% · {w.sleep.disturbances ?? '–'} disturbances</span>}</div>
+                {w.sleep ? <StageBar s={w.sleep} /> : <div className="stat-empty">No sleep recorded.</div>}
+                {w.naps.length > 0 && <div className="muted" style={{ marginTop: 10 }}>Naps: {w.naps.map((n) => `${fmtClock(n.start, tz)} (${fmtHours(n.asleep_h)})`).join(', ')}</div>}
               </div>
-
               <div className="card">
-                <div className="card-head"><h2 className="card-title">Body</h2></div>
-                <div className="kv" style={{ marginTop: 0 }}>
-                  <div><b>{fmtNum(w.hrv_ms)} ms</b>HRV</div>
-                  <div><b>{fmtNum(w.resting_hr)}</b>Resting HR</div>
-                  <div><b>{w.spo2_pct != null ? `${fmtNum(w.spo2_pct, 1)}%` : '–'}</b>SpO₂</div>
-                  <div><b>{w.skin_temp_c != null ? `${fmtNum(w.skin_temp_c, 1)}°` : '–'}</b>Skin temp</div>
-                  <div><b>{w.sleep?.respiratory_rate != null ? fmtNum(w.sleep.respiratory_rate, 1) : '–'}</b>Resp. rate</div>
-                </div>
-                <h3 className="card-title" style={{ marginTop: 18 }}>Workouts</h3>
-                {w.workouts.length === 0 ? <div className="stat-empty" style={{ marginTop: 6 }}>None.</div> : (
-                  <table className="table" style={{ marginTop: 4 }}>
-                    <tbody>
-                      {w.workouts.map((x) => (
-                        <tr key={x.id}>
-                          <td style={{ textTransform: 'capitalize' }}>{x.sport}<div className="faint" style={{ fontSize: 12 }}>{fmtClock(x.start, tz)} · {fmtDur((Date.parse(x.end) - Date.parse(x.start)) / 60000)}</div></td>
-                          <td className="num">{x.strain ?? '–'}<div className="faint" style={{ fontSize: 12 }}>strain</div></td>
-                          <td className="num">{fmtNum(x.kcal)}<div className="faint" style={{ fontSize: 12 }}>kcal</div></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-                {w.naps.length > 0 && (
-                  <>
-                    <h3 className="card-title" style={{ marginTop: 18 }}>Naps</h3>
-                    {w.naps.map((n) => <div key={n.start} className="muted" style={{ marginTop: 6 }}>{fmtClock(n.start, tz)} · {fmtHours(n.asleep_h)}</div>)}
-                  </>
+                <div className="card-head"><h2 className="card-title">Workouts</h2><span className="card-meta">{w.kilojoule != null ? `${fmtNum(w.kilojoule / 4.184)} kcal burned today` : ''}</span></div>
+                {w.workouts.length === 0 ? <div className="stat-empty">None.</div> : (
+                  <table className="table"><tbody>
+                    {w.workouts.map((x) => (
+                      <tr key={x.id}>
+                        <td style={{ textTransform: 'capitalize' }}>{x.sport}<div className="faint" style={{ fontSize: 12 }}>{fmtClock(x.start, tz)} · {fmtDur((Date.parse(x.end) - Date.parse(x.start)) / 60000)}</div></td>
+                        <td className="num">{x.strain ?? '–'}<div className="faint" style={{ fontSize: 12 }}>strain</div></td>
+                        <td className="num">{fmtNum(x.avg_hr)}<div className="faint" style={{ fontSize: 12 }}>avg HR</div></td>
+                      </tr>
+                    ))}
+                  </tbody></table>
                 )}
               </div>
             </section>
           </div>
         )}
       </main>
+      {d && <TagDialog target={tag} categories={d.categories} onClose={() => setTag(null)} onSaved={load} />}
     </>
   );
 }

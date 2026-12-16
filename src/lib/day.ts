@@ -1,19 +1,24 @@
 // Assembles everything the viewer (and Claude) needs for one local day.
 import { q, one } from './db';
 import { env } from './env';
-import { classify, type Classified, type GpsPoint, type PlaceDef, type Label, type Segment } from './classify';
+import { classify, overlaySleep, type GpsPoint, type Label, type Segment } from './classify';
 import { thin } from './geo';
 import { dayBounds, localDate } from './time';
 import { nameStops, geocodeKey } from './geocode';
-import { foodBetween, totals, type FoodEntry } from './food';
+import { getCategories, getPlaces, type Category, type Place } from './categories';
 
-const CLASSIFIER_VERSION = 3;
+const VERSION = 5; // bump to recompute cached days after logic changes
 const SEED_MS = 12 * 3_600_000;
 
-export interface Stop { start: number; end: number; minutes: number; name: string; label: Label; lat: number; lon: number; placeId: number | null }
+export interface DaySegment extends Segment { categoryId: number }
+export interface Stop { start: number; end: number; minutes: number; name: string; label: Label; categoryId: number; lat: number; lon: number; placeId: number | null }
 
-export interface ActivityPayload extends Classified {
+export interface ActivityPayload {
   v: number;
+  segments: DaySegment[];
+  totals: Record<string, number>; // categoryId -> minutes
+  driving_m: number;
+  walking_m: number;
   stops: Stop[];
   pointCount: number;
   lastPointAt: number | null;
@@ -45,13 +50,8 @@ export interface DayPayload {
   end: string;
   whoop: WhoopDay;
   activity: ActivityPayload;
-  food: { entries: FoodEntry[]; totals: ReturnType<typeof totals> };
-  places: PlaceDef[];
-}
-
-export async function getPlaces(): Promise<PlaceDef[]> {
-  const rows = await q<PlaceDef>('select id, name, kind, lat, lon, radius_m from place order by kind, name');
-  return rows.map((r) => ({ ...r, radius_m: Number(r.radius_m) }));
+  places: Place[];
+  categories: Category[];
 }
 
 async function loadPoints(start: Date, end: Date): Promise<GpsPoint[]> {
@@ -63,58 +63,73 @@ async function loadPoints(start: Date, end: Date): Promise<GpsPoint[]> {
   return rows.map((r) => ({ t: Number(r.t), lat: r.lat, lon: r.lon, acc: r.acc, speed: r.speed, motion: r.motion }));
 }
 
-function buildStops(segs: Segment[]): Stop[] {
-  return segs
-    .filter((s) => (s.label === 'elsewhere' || s.label === 'home' || s.label === 'work') && s.lat != null && s.end - s.start >= 10 * 60_000)
-    .map((s) => ({
-      start: s.start, end: s.end, minutes: Math.round((s.end - s.start) / 60_000), label: s.label,
-      name: s.placeName || (s.label === 'home' ? 'Home' : s.label === 'work' ? 'Work' : ''),
-      lat: s.lat!, lon: s.lon!, placeId: s.placeId,
-    }));
+async function loadSleeps(start: Date, end: Date) {
+  const rows = await q<{ s: string; e: string; nap: boolean }>(
+    `select (extract(epoch from start_at) * 1000)::bigint s, (extract(epoch from end_at) * 1000)::bigint e, nap
+       from whoop_sleep where end_at > $1 and start_at < $2 order by start_at`,
+    [start, end],
+  );
+  return rows.map((r) => ({ start: Number(r.s), end: Number(r.e), nap: r.nap }));
 }
 
-async function computeActivity(start: Date, end: Date, places: PlaceDef[]): Promise<ActivityPayload> {
-  const pts = await loadPoints(start, end);
-  const winEnd = Math.min(end.getTime(), Date.now());
-  const c = classify(pts, places, start.getTime(), Math.max(winEnd, start.getTime() + 1));
-  // trim drawing payload: thin each segment's polyline
-  for (const s of c.segments) {
-    const pts2 = s.coords.map(([lon, lat]) => ({ lon, lat }));
-    const minGap = s.label === 'driving' ? 25 : 8;
-    s.coords = thin(pts2, minGap).map((p) => [Number(p.lon.toFixed(6)), Number(p.lat.toFixed(6))]);
-  }
-  const inDay = pts.filter((p) => p.t >= start.getTime());
-  return {
-    ...c,
-    v: CLASSIFIER_VERSION,
-    stops: buildStops(c.segments),
-    pointCount: inDay.length,
-    lastPointAt: inDay.length ? inDay[inDay.length - 1].t : null,
+export function categoryResolver(places: Place[], cats: Category[]) {
+  const byKey = new Map(cats.filter((c) => c.key).map((c) => [c.key!, c.id]));
+  const placeCat = new Map(places.map((p) => [p.id, p.category_id ?? byKey.get('other')!]));
+  return (s: { label: Label; placeId: number | null }): number => {
+    if (s.label === 'place' && s.placeId != null) return placeCat.get(s.placeId) ?? byKey.get('other')!;
+    if (s.label === 'place') return byKey.get('other')!;
+    return byKey.get(s.label)!;
   };
 }
 
+async function computeActivity(start: Date, end: Date, places: Place[], cats: Category[]): Promise<ActivityPayload> {
+  const [pts, sleeps] = await Promise.all([loadPoints(start, end), loadSleeps(start, end)]);
+  const winStart = start.getTime();
+  const winEnd = Math.max(Math.min(end.getTime(), Date.now()), winStart + 1);
+  const c = overlaySleep(classify(pts, places, winStart, winEnd), sleeps, winStart, winEnd);
+  const catOf = categoryResolver(places, cats);
+
+  const segments: DaySegment[] = c.segments.map((s) => {
+    const minGap = s.label === 'driving' ? 25 : 8;
+    const coords = thin(s.coords.map(([lon, lat]) => ({ lon, lat })), minGap).map((p) => [Number(p.lon.toFixed(6)), Number(p.lat.toFixed(6))] as [number, number]);
+    return { ...s, coords, categoryId: catOf(s) };
+  });
+
+  const totals: Record<string, number> = {};
+  for (const s of segments) totals[s.categoryId] = (totals[s.categoryId] || 0) + (s.end - s.start) / 60_000;
+  for (const k of Object.keys(totals)) totals[k] = Math.round(totals[k]);
+
+  const stops: Stop[] = segments
+    .filter((s) => (s.label === 'place' || s.label === 'elsewhere') && s.lat != null && s.end - s.start >= 10 * 60_000)
+    .map((s) => ({ start: s.start, end: s.end, minutes: Math.round((s.end - s.start) / 60_000), label: s.label, categoryId: s.categoryId, name: s.placeName || '', lat: s.lat!, lon: s.lon!, placeId: s.placeId }));
+
+  const inDay = pts.filter((p) => p.t >= winStart);
+  return { v: VERSION, segments, totals, driving_m: c.driving_m, walking_m: c.walking_m, stops, pointCount: inDay.length, lastPointAt: inDay.length ? inDay[inDay.length - 1].t : null };
+}
+
 /** Activity for a day, cached once the day is over. Names unnamed stops (a few per call). */
-export async function getActivity(date: string, opts: { geocodeBudget?: number } = {}): Promise<ActivityPayload> {
+export async function getActivity(date: string, opts: { geocodeBudget?: number; places?: Place[]; cats?: Category[] } = {}): Promise<ActivityPayload> {
   const { start, end } = await dayBounds(date);
-  const places = await getPlaces();
   const past = end.getTime() <= Date.now();
   let act: ActivityPayload | null = null;
   if (past) {
     const hit = await one<{ payload: ActivityPayload }>('select payload from day_cache where day = $1', [date]);
-    if (hit && hit.payload.v === CLASSIFIER_VERSION) act = hit.payload;
+    if (hit && hit.payload.v === VERSION) act = hit.payload;
   }
   let dirty = false;
-  if (!act) { act = await computeActivity(start, end, places); dirty = true; }
+  if (!act) {
+    const [places, cats] = await Promise.all([opts.places ?? getPlaces(), opts.cats ?? getCategories()]);
+    act = await computeActivity(start, end, places, cats);
+    dirty = true;
+  }
 
   const budget = opts.geocodeBudget ?? 0;
-  const unnamed = act.stops.filter((s) => !s.name);
-  if (unnamed.length) {
+  const unnamed = act.stops.filter((s) => !s.name && s.label === 'elsewhere');
+  if (unnamed.length && budget > 0) {
     const names = await nameStops(unnamed, budget);
     for (const s of act.stops) {
-      if (!s.name) {
-        const n = names.get(geocodeKey(s.lat, s.lon));
-        if (n) { s.name = n; dirty = true; }
-      }
+      const n = !s.name ? names.get(geocodeKey(s.lat, s.lon)) : undefined;
+      if (n) { s.name = n; dirty = true; }
     }
     for (const seg of act.segments) {
       if (seg.label === 'elsewhere' && !seg.placeName && seg.lat != null) {
@@ -178,21 +193,10 @@ export async function getWhoopDay(start: Date, end: Date): Promise<WhoopDay> {
 
 export async function getDay(date: string): Promise<DayPayload> {
   const { start, end } = await dayBounds(date);
-  const [activity, whoop, entries, places] = await Promise.all([
-    getActivity(date, { geocodeBudget: 6 }),
+  const [places, categories] = await Promise.all([getPlaces(), getCategories()]);
+  const [activity, whoop] = await Promise.all([
+    getActivity(date, { geocodeBudget: 6, places, cats: categories }),
     getWhoopDay(start, end),
-    foodBetween(start, end),
-    getPlaces(),
   ]);
-  return {
-    date,
-    tz: env.tz,
-    isToday: date === localDate(),
-    start: start.toISOString(),
-    end: end.toISOString(),
-    whoop,
-    activity,
-    food: { entries, totals: totals(entries) },
-    places,
-  };
+  return { date, tz: env.tz, isToday: date === localDate(), start: start.toISOString(), end: end.toISOString(), whoop, activity, places, categories };
 }
