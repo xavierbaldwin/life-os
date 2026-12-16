@@ -104,3 +104,15 @@ cp .env.example .env.local   # fill in values; DATABASE_URL to a local Postgres
 npm install
 npm run dev
 ```
+
+## Apprenticeship hours (Hours tab)
+
+IBEW 353 / EATA ICI hours, moved in from the Apprenticeship Hours Tracker sheet and the 1st Year Countdown page.
+
+- **Logged** = monthly history (orientation through Nov 2026) + actual hours per Mon–Fri week.
+- Weeks without an actual count at the standard schedule (7.5 hrs a workday, clocked live across the 7:00–2:45 shift), skipping weekends, Ontario ICI stat holidays (generated, moved off weekends) and your own days off.
+- Projects every term to the 309A C of Q exam (1,800 then 5 × 1,650), with trade school Levels 1–4 placed after each term unless booked dates are set.
+- Log card for the current work-month (starts the Sunday before the 1st; send on the 1st, last day the 10th).
+- "On site" column = GPS time at Work-tagged places per week (since tracking started), as a cross-check.
+- Claude connector tools: `get_hours`, `log_hours` (set or add hours for a week), `day_off`, `set_school`.
+- Logic lives in `src/lib/apprentice-core.ts` (pure, shared by server, connector and browser; tested in `tests/apprentice.test.ts`).

@@ -15,6 +15,7 @@ export default function TopBar({ right }: { right?: React.ReactNode }) {
           {tab('/', 'Day', '/day')}
           {tab('/time', 'Time', '/time')}
           {tab('/body', 'Body', '/body')}
+          {tab('/hours', 'Hours', '/hours')}
           {tab('/places', 'Places', '/places')}
           {tab('/settings', 'Setup', '/settings')}
         </nav>

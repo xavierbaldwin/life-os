@@ -4,6 +4,8 @@ import { getLastDays, getPeriod, getBodyPeriod } from './timeuse';
 import { localDate, fmtTime, isDateStr } from './time';
 import { one } from './db';
 import { getCategories, findCategoryByName, createCategory, savePlace, getPlaces } from './categories';
+import { getState, logWeek, addDaysOff, removeDayOff, setSchool, siteHours } from './apprentice';
+import { summarize, STEPS, TOTAL_HRS, mondayOf } from './apprentice-core';
 
 const SERVER_INFO = { name: 'life-os', version: '2.0.0' };
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -14,6 +16,7 @@ Driving, Walking, Unlabelled stops, or No data. WHOOP recovery/sleep/strain is a
 - "Where did my time go", "how much did I work this week": get_time.
 - A specific day: get_day.
 - "Tag where I am as X" or "that coffee shop is Social": tag_place (uses the latest GPS point unless lat/lon given).
+- IBEW apprenticeship hours: get_hours (progress, countdown, projected dates); log_hours ("39.5 for Dec 14–18", "add an hour to last week"); day_off (vacation, sick days, shutdowns); set_school (booked trade school dates).
 Answer briefly with hours (e.g. 7h 40m), not raw minutes.`;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -70,6 +73,42 @@ const TOOLS = [
       required: ['name', 'category'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  },
+  {
+    name: 'get_hours',
+    title: 'Apprenticeship hours',
+    description: 'IBEW 353 apprenticeship hours: total logged plus live standard hours for unlogged weeks, current step to the next term, projected dates for every term to the 309A C of Q exam, trade school levels, next day off, recent weekly log with GPS time on site, and the current work-month log card.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'log_hours',
+    title: 'Log apprenticeship hours',
+    description: 'Set the actual hours worked in a Mon–Fri week (replaces that week; use add to add to it). Pass any date in the week. hours null removes the entry so the week falls back to the standard schedule.',
+    inputSchema: { type: 'object', properties: {
+      date: { type: 'string', description: 'YYYY-MM-DD, any day in the week' },
+      hours: { type: ['number', 'null'], description: 'total hours for that week' },
+      add: { type: 'number', description: 'hours to add to the week instead (e.g. 1 for an extra hour); a week not logged yet starts from its scheduled hours' },
+      note: { type: 'string', description: 'e.g. "Payroll: 37.5 reg + 8.5 DT"' },
+    }, required: ['date'] },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  },
+  {
+    name: 'day_off',
+    title: 'Apprenticeship day off',
+    description: 'Add or remove your own days off (vacation, sick, shutdown) so projections skip them. Stat holidays are already built in. Weekends in a range are skipped.',
+    inputSchema: { type: 'object', properties: {
+      from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD, default = from' },
+      label: { type: 'string', description: 'e.g. Vacation' }, remove: { type: 'boolean' },
+    }, required: ['from'] },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'set_school',
+    title: 'Book trade school',
+    description: 'Record booked trade school dates for a level (1–4) so projections use them; omit start/end to go back to the estimate.',
+    inputSchema: { type: 'object', properties: { level: { type: 'integer', minimum: 1, maximum: 4 }, start: { type: 'string' }, end: { type: 'string' } }, required: ['level'] },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
 ];
 
@@ -150,6 +189,55 @@ async function callTool(name: string, a: Json): Promise<{ text: string; data?: J
       if (!cat) cat = await createCategory(String(a.category));
       await savePlace({ name: String(a.name), lat, lon, radius_m: Number(a.radius_m) || 120, category_id: cat.id });
       return { text: `Tagged "${a.name}" as ${cat.name} at ${lat.toFixed(5)}, ${lon.toFixed(5)}. Past days are recalculated.` };
+    }
+    case 'get_hours': {
+      const [st, site] = await Promise.all([getState(), siteHours().catch(() => ({} as Record<string, { hours: number; days: number }>))]);
+      const s = summarize(st);
+      const f1 = (n: number) => n.toLocaleString('en-CA', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      const step = STEPS[s.step];
+      const recent = s.weeks.filter((w) => w.status !== 'projected').slice(-6).map((w) =>
+        `${w.week}: ${w.actual != null ? `${f1(w.actual)} logged` : `${f1(w.live ?? 0)} est. (not logged)`} / ${f1(w.scheduled)} scheduled${w.offs.length ? ` · off: ${w.offs.join(', ')}` : ''}${site[w.week] ? ` · GPS on site ${f1(site[w.week].hours)}h` : ''}${w.note ? ` · ${w.note}` : ''}`);
+      const lines = [
+        `Total ${f1(s.total)} hrs (${f1(s.logged)} logged + ${f1(s.estimated)} standard hrs in unlogged weeks, clocked live)`,
+        `Now: ${step.name} — ${f1(s.inStep)} of ${(step.hi - step.lo).toLocaleString()} (${(s.pct * 100).toFixed(1)}%), ${f1(s.remaining)} to go, pay ${step.wage}`,
+        s.target ? `Reaches ${step.to} ${s.target.date} at 2:45 PM · ${s.target.workDays} work days left` : '',
+        `Next day off: ${s.nextOff ? `${s.nextOff.label} ${s.nextOff.date}` : 'none'}`,
+        `Road to 309A (${(Math.min(1, s.total / TOTAL_HRS) * 100).toFixed(1)}% of ${TOTAL_HRS.toLocaleString()}): ` + s.milestones.map((m) => `${STEPS[m.step].to} ${m.done ? 'done' : m.date ?? '–'}`).join(' · '),
+        `Trade school: ` + s.school.map((b) => `L${b.level} ${b.start ?? '?'}–${b.end ?? '?'} (${b.booked ? 'booked' : 'estimated'})`).join(' · '),
+        `Log card ${s.logCard.label} (${s.logCard.start} to ${s.logCard.end}): ${f1(s.logCard.hours)} hrs so far · send ${s.logCard.send}, due ${s.logCard.deadline}`,
+        s.unloggedWeeks.length ? `Unlogged past weeks: ${s.unloggedWeeks.join(', ')}` : '',
+        'Recent weeks:', ...recent,
+      ].filter(Boolean);
+      return { text: lines.join('\n'), data: { summary: { ...s, weeks: s.weeks.slice(-12) }, site } };
+    }
+    case 'log_hours': {
+      if (!isDateStr(a.date)) throw new Error('date must be YYYY-MM-DD');
+      let hours: number | null = a.hours === null ? null : Number(a.hours);
+      if (a.add != null && Number.isFinite(Number(a.add))) {
+        const st = await getState();
+        const wk = mondayOf(a.date);
+        const s = summarize(st);
+        const existing = st.weeks.find((w) => w.week === wk)?.hours ?? s.weeks.find((w) => w.week === wk)?.scheduled ?? 37.5;
+        hours = existing + Number(a.add);
+      }
+      if (hours !== null && !Number.isFinite(hours)) throw new Error('hours or add required');
+      const week = await logWeek(a.date, hours, a.note);
+      const s = summarize(await getState());
+      return { text: `${hours == null ? 'Cleared' : `Logged ${hours} hrs for`} week of ${week}. Total now ${s.total.toFixed(1)} hrs; ${STEPS[s.step].to} projected ${s.target?.date ?? '–'}.` };
+    }
+    case 'day_off': {
+      if (!isDateStr(a.from)) throw new Error('from must be YYYY-MM-DD');
+      if (a.remove) {
+        await removeDayOff(a.from);
+        return { text: `Removed day off ${a.from}.` };
+      }
+      const days = await addDaysOff(a.from, isDateStr(a.to) ? a.to : a.from, String(a.label || 'Day off'));
+      const s = summarize(await getState());
+      return { text: `Added ${days.length} day(s) off (${days.join(', ')}). ${STEPS[s.step].to} now projected ${s.target?.date ?? '–'}.` };
+    }
+    case 'set_school': {
+      await setSchool(Number(a.level), isDateStr(a.start) ? a.start : null, isDateStr(a.end) ? a.end : null);
+      return { text: isDateStr(a.start) ? `Level ${a.level} booked ${a.start} to ${a.end}.` : `Level ${a.level} back to estimated dates.` };
     }
   }
   throw Object.assign(new Error(`Unknown tool ${name}`), { code: -32602 });

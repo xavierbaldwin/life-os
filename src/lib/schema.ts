@@ -159,4 +159,28 @@ alter table place add column if not exists category_id int references category(i
 update place set category_id = (select id from category c where c.key = place.kind)
   where category_id is null and kind in ('home', 'work');
 update place set category_id = (select id from category c where c.key = 'other') where category_id is null;
+
+-- IBEW 353 apprenticeship hours ------------------------------------------
+create table if not exists appr_month (       -- hours before the weekly log (from pay stubs)
+  key text primary key,                        -- 'orientation' or 'YYYY-MM'
+  label text not null,
+  dates text,
+  hours numeric not null,
+  sort int not null default 0
+);
+create table if not exists appr_week (        -- actual hours per Mon–Fri week
+  week date primary key,
+  hours numeric not null,
+  note text,
+  updated_at timestamptz not null default now()
+);
+create table if not exists appr_dayoff (      -- your own days off (vacation, shutdown); stat holidays are computed
+  day date primary key,
+  label text not null default 'Day off'
+);
+create table if not exists appr_school (      -- booked trade school blocks
+  level int primary key,
+  start_date date not null,
+  end_date date not null
+);
 `;
