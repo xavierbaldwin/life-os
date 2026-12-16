@@ -6,8 +6,9 @@ import { thin } from './geo';
 import { dayBounds, localDate } from './time';
 import { nameStops, geocodeKey } from './geocode';
 import { getCategories, getPlaces, type Category, type Place } from './categories';
+import { getTrackingStart } from './tracking';
 
-export const VERSION = 6; // bump to recompute cached days after logic changes
+export const VERSION = 7; // bump to recompute cached days after logic changes
 const SEED_MS = 12 * 3_600_000;
 
 export interface DaySegment extends Segment { categoryId: number }
@@ -84,10 +85,17 @@ export function categoryResolver(places: Place[], cats: Category[]) {
 }
 
 async function computeActivity(start: Date, end: Date, places: Place[], cats: Category[]): Promise<ActivityPayload> {
-  const [pts, sleeps] = await Promise.all([loadPoints(start, end), loadSleeps(start, end)]);
-  const winStart = start.getTime();
+  const [pts, sleeps, trackFrom] = await Promise.all([loadPoints(start, end), loadSleeps(start, end), getTrackingStart()]);
+  const dayStart = start.getTime();
+  const winStart = trackFrom && trackFrom > dayStart ? Math.min(trackFrom, end.getTime()) : dayStart;
   const winEnd = Math.max(Math.min(end.getTime(), Date.now()), winStart + 1);
-  const c = overlaySleep(classify(pts, places, winStart, winEnd), sleeps, winStart, winEnd);
+  const c = overlaySleep(classify(pts.filter((p) => !trackFrom || p.t >= trackFrom), places, winStart, winEnd), sleeps, winStart, winEnd);
+  // before tracking started: nothing counts
+  if (winStart > dayStart) {
+    const first = c.segments[0];
+    if (first && first.label === 'unknown' && first.start === winStart) first.start = dayStart;
+    else c.segments.unshift({ label: 'unknown', start: dayStart, end: winStart, placeId: null, placeName: null, lat: null, lon: null, distance_m: 0, coords: [] });
+  }
   const catOf = categoryResolver(places, cats);
 
   const segments: DaySegment[] = c.segments.map((s) => {

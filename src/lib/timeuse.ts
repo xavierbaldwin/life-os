@@ -7,6 +7,7 @@ import { getActivity, VERSION } from './day';
 import { haversine } from './geo';
 import { getCategories, getPlaces, type Category, type Place } from './categories';
 import { nameStops, geocodeKey } from './geocode';
+import { getTrackingStart } from './tracking';
 
 export const WORKDAY_MIN = 120; // 2h+ at a Work place = work day
 export const TRACKED_MIN = 360; // 6h+ of real data = the day counts toward averages
@@ -48,8 +49,15 @@ export interface TimeSpan {
   suggestions: Suggestion[];
 }
 
-/** First local date with any data (GPS or WHOOP). */
+/** First local date the time views cover: the tracking start if set, else the first GPS or WHOOP data. */
 export async function firstDataDate(): Promise<string> {
+  const ts = await getTrackingStart();
+  if (ts) return localDate(new Date(ts));
+  return firstAnyData();
+}
+
+/** First local date with any data at all (used by Body, which keeps WHOOP history). */
+export async function firstAnyData(): Promise<string> {
   const r = await one<{ d: string | null }>(
     `select to_char((least((select min(ts) from location_point), (select min(start_at) from whoop_sleep)) at time zone $1)::date, 'YYYY-MM-DD') d`,
     [env.tz],
@@ -250,7 +258,7 @@ const mean = (xs: (number | null | undefined)[]) => { const v = xs.filter((x): x
 
 export async function getBodyPeriod(period: Period, anchor = localDate()): Promise<BodySpan> {
   const today = localDate();
-  const firstDate = await firstDataDate();
+  const firstDate = await firstAnyData();
   const r = periodRange(period, anchor > today ? today : anchor, firstDate, today);
   const last = r.end > today ? today : r.end;
   const rows = await bodyRows(r.start, addDays(last, 1)); // +1 day: "the night after" the last day

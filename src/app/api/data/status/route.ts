@@ -1,6 +1,7 @@
 import { one, getKV } from '@/lib/db';
 import { isConnected, redirectUri } from '@/lib/whoop';
 import { env } from '@/lib/env';
+import { getTrackingStart } from '@/lib/tracking';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,10 +15,12 @@ export async function GET() {
               (select count(*) from place)::text places`,
     ),
   ]);
+  const ts = await getTrackingStart();
   const overlandEndpoint = `${env.appUrl}/api/overland`;
   return Response.json({
     appUrl: env.appUrl,
     tz: env.tz,
+    trackingStart: ts ? new Date(ts).toISOString() : null,
     whoop: { connected: whoop, lastSync: whoopSync, redirectUri: redirectUri(), webhookUrl: `${env.appUrl}/api/whoop/webhook`, configured: !!(env.whoopClientId && env.whoopClientSecret) },
     overland: {
       last: overland,

@@ -109,7 +109,9 @@ function pickHint(hints: Hint[], kind: 'home' | 'work'): Hint | null {
 
 export async function importTimeline(data: unknown, sinceMs?: number | null): Promise<{ inserted: number; parsed: number; skipped: number; from: string | null; to: string | null; placesCreated: string[] }> {
   const parsedAll = parseTimeline(data);
-  const keep = (t: number) => !sinceMs || t >= sinceMs;
+  const { getTrackingStart } = await import('./tracking');
+  const cutoff = Math.max(sinceMs ?? 0, (await getTrackingStart()) ?? 0);
+  const keep = (t: number) => !cutoff || t >= cutoff;
   const rows = parsedAll.rows.filter((r) => keep(r.t));
   const skipped = parsedAll.rows.length - rows.length;
   const hints = parsedAll.hints;

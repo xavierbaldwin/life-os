@@ -5,7 +5,7 @@ import TopBar from './TopBar';
 import { api, fmtNum } from './ui';
 
 interface Status {
-  appUrl: string; tz: string;
+  appUrl: string; tz: string; trackingStart: string | null;
   whoop: { connected: boolean; configured: boolean; lastSync: { at: string; cycles: number; sleeps: number; recoveries: number; workouts: number } | null; redirectUri: string; webhookUrl: string };
   overland: { last: { at: string; points: number; latest: string; battery: number | null } | null; endpoint: string; setupUrl: string };
   mcpUrl: string;
@@ -46,6 +46,36 @@ function Step({ n, title, ok, okText = 'Connected', children }: { n: number; tit
       </div>
       <div className="grid" style={{ gap: 10 }}>{children}</div>
     </section>
+  );
+}
+
+function TrackingStart({ current, tz, onSaved }: { current: string | null; tz: string; onSaved: (removed: number) => void }) {
+  const toLocal = (iso: string) => {
+    const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso));
+    const g = (t: string) => p.find((x) => x.type === t)?.value ?? '';
+    return `${g('year')}-${g('month')}-${g('day')}T${g('hour') === '24' ? '00' : g('hour')}:${g('minute')}`;
+  };
+  const [v, setV] = useState(current ? toLocal(current) : '');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!v) return;
+    if (!confirm(`Delete all GPS points before ${v.replace('T', ' ')}? This can't be undone.`)) return;
+    setBusy(true);
+    try {
+      // interpret the picked time in the app's time zone
+      const guess = new Date(v + ':00Z').getTime();
+      const off = new Date(new Date(guess).toLocaleString('en-US', { timeZone: tz })).getTime() - new Date(new Date(guess).toLocaleString('en-US', { timeZone: 'UTC' })).getTime();
+      const at = new Date(guess - off).toISOString();
+      const r = await api<{ removed: number }>('/api/data/tracking-start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at }) });
+      onSaved(r.removed);
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="field-row" style={{ alignItems: 'center' }}>
+      <input className="input" type="datetime-local" value={v} onChange={(e) => setV(e.target.value)} style={{ flex: '0 1 240px' }} />
+      <button className="btn" style={{ flex: 'none' }} disabled={busy || !v || (current != null && v === toLocal(current))} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      {current && <span className="faint" style={{ flex: '1 1 160px' }}>Current: {new Date(current).toLocaleString('en-CA', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' })}</span>}
+    </div>
   );
 }
 
@@ -144,6 +174,10 @@ export default function SettingsView() {
                   <input type="file" accept=".json,application/json" className="sr" disabled={busy === 'import'} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
                 </label>
                 {st.counts.firstPoint && <div className="faint">History starts {st.counts.firstPoint.slice(0, 10)}</div>}
+              </Step>
+              <Step n={5} title="Tracking start" ok={!!st.trackingStart} okText="Set">
+                <div className="muted">Time views start here. GPS points before this moment are deleted; WHOOP history stays for the Body tab.</div>
+                <TrackingStart current={st.trackingStart} tz={st.tz} onSaved={(n) => { setMsg({ ok: true, text: `Tracking start saved. Removed ${fmtNum(n)} earlier GPS points.` }); load(); }} />
               </Step>
             </div>
 

@@ -3,6 +3,7 @@
 import { ready, getKV, setKV } from './lib/db';
 import { syncWhoop, isConnected } from './lib/whoop';
 import { warmCache } from './lib/timeuse';
+import { ensureTrackingStart } from './lib/tracking';
 
 async function tick() {
   try {
@@ -34,7 +35,10 @@ async function warm() {
 }
 
 if (process.env.DATABASE_URL) {
-  ready().then(() => console.log('[life-os] database ready')).catch((e) => console.error('[life-os] database init failed', e));
+  ready()
+    .then(() => console.log('[life-os] database ready'))
+    .then(() => ensureTrackingStart())
+    .catch((e) => console.error('[life-os] database init failed', e));
   setTimeout(tick, 30_000);
   setInterval(tick, 60 * 60_000);
   setTimeout(warm, 60_000);
