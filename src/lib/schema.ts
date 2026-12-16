@@ -124,6 +124,10 @@ create table if not exists whoop_workout (
 );
 create index if not exists whoop_workout_start on whoop_workout (start_at);
 
+-- Food tracking was removed in v2
+drop table if exists food_entry;
+drop table if exists food_preset;
+
 -- Categories: what your time is spent on -------------------------------
 create table if not exists category (
   id serial primary key,
