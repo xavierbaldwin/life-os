@@ -5,7 +5,7 @@ import { localDate, fmtTime, isDateStr } from './time';
 import { one } from './db';
 import { getCategories, findCategoryByName, createCategory, savePlace, getPlaces } from './categories';
 import { getState, logWeek, addDaysOff, removeDayOff, setSchool, siteHours } from './apprentice';
-import { summarize, STEPS, TOTAL_HRS, mondayOf } from './apprentice-core';
+import { summarize, STEPS, TOTAL_HRS, mondayOf, clockOf } from './apprentice-core';
 
 const SERVER_INFO = { name: 'life-os', version: '2.0.0' };
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -200,7 +200,7 @@ async function callTool(name: string, a: Json): Promise<{ text: string; data?: J
       const lines = [
         `Total ${f1(s.total)} hrs (${f1(s.logged)} logged + ${f1(s.estimated)} standard hrs in unlogged weeks, clocked live)`,
         `Now: ${step.name} — ${f1(s.inStep)} of ${(step.hi - step.lo).toLocaleString()} (${(s.pct * 100).toFixed(1)}%), ${f1(s.remaining)} to go, pay ${step.wage}`,
-        s.target ? `Reaches ${step.to} ${s.target.date} at 2:45 PM · ${s.target.workDays} work days left` : '',
+        s.target ? `Reaches ${step.to} ${s.target.date} at ${clockOf(s.target.min)} (hours accrue across the 7:00–2:45 shift) · ${s.target.workDays} work days left` : '',
         `Next day off: ${s.nextOff ? `${s.nextOff.label} ${s.nextOff.date}` : 'none'}`,
         `Road to 309A (${(Math.min(1, s.total / TOTAL_HRS) * 100).toFixed(1)}% of ${TOTAL_HRS.toLocaleString()}): ` + s.milestones.map((m) => `${STEPS[m.step].to} ${m.done ? 'done' : m.date ?? '–'}`).join(' · '),
         `Trade school: ` + s.school.map((b) => `L${b.level} ${b.start ?? '?'}–${b.end ?? '?'} (${b.booked ? 'booked' : 'estimated'})`).join(' · '),

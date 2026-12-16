@@ -4,7 +4,7 @@ import TopBar from './TopBar';
 import { useWidth } from './charts';
 import { api, shortDate } from './ui';
 import {
-  STEPS, TOTAL_HRS, summarize, holidays, addDaysIso, toDate,
+  STEPS, TOTAL_HRS, summarize, clockOf, holidays, addDaysIso, toDate,
   type ApprState, type ApprSummary, type MonthRow, type WeekRow,
 } from '@/lib/apprentice-core';
 
@@ -101,7 +101,8 @@ function Countdown({ s, now }: { s: ApprSummary; now: number }) {
         ))}
       </div>
       <div className="hrs-target">
-        {step.hi.toLocaleString()} hrs projected <b>{s.target ? longD(s.target.date) : '—'}</b> at end of shift, 2:45 PM
+        {step.hi.toLocaleString()} hrs projected <b>{s.target ? `${longD(s.target.date)} · ${clockOf(s.target.min)}` : '—'}</b>{s.target && s.target.min < 14 * 60 + 45 ? ', partway through that shift' : ', end of shift'}
+        {s.step > 0 && <span className="pill" style={{ marginLeft: 8 }}><span className="dot" style={{ background: OFF }} />{STEPS[s.step - 1].to} reached</span>}
       </div>
 
       <div className="hrs-progress-head">

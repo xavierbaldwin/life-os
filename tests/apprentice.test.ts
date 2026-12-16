@@ -50,8 +50,10 @@ test('matches the tracker: 1,197.5 logged, 1,800 on Fri Apr 16 2027, 79 work day
   assert.equal(s.target?.workDays, 79);
   assert.equal(s.nextOff?.date, '2026-12-21');
   assert.equal(s.months.find((m) => m.key === '2026-12')?.logged, 84.5);
-  assert.equal(s.target?.at, zonedInstant('2027-04-16', 14 * 60 + 45));
-  assert.equal(new Date(s.target!.at).toISOString(), '2027-04-16T18:45:00.000Z');
+  // 1,797.5 at the start of Apr 16, so 1,800 lands 2.5 of 7.5 hrs into the 7:00–2:45 shift: 9:35 AM
+  assert.equal(s.target?.min, 9 * 60 + 35);
+  assert.equal(s.target?.at, zonedInstant('2027-04-16', 9 * 60 + 35));
+  assert.equal(new Date(s.target!.at).toISOString(), '2027-04-16T13:35:00.000Z');
 });
 
 test('live accrual mid-shift', () => {
@@ -67,4 +69,20 @@ test('school levels land after each milestone', () => {
   assert.ok(l1.start! > m2 && l1.start! <= m2.slice(0, 8) + '31' || l1.start! > m2);
   assert.equal(new Date(l1.start + 'T00:00:00Z').getUTCDay(), 1);
   assert.equal(s.milestones.every((m) => m.date), true);
+});
+
+test('rolls over to the next term once 1,800 is reached', () => {
+  const before = summarize(STATE, { iso: '2027-04-16', min: 9 * 60 + 34 });
+  assert.equal(before.step, 0);
+  assert.ok(before.target!.at - zonedInstant('2027-04-16', 9 * 60 + 34) <= 60_000); // countdown ~1 min from zero
+  const at = summarize(STATE, { iso: '2027-04-16', min: 9 * 60 + 35 });
+  assert.equal(at.step, 1);
+  assert.equal(at.milestones[0].done, true);
+  assert.equal(at.target?.date, before.milestones[1].date);
+  assert.ok(at.inStep < 0.01 && at.remaining > 1649.99);
+  assert.equal(at.target?.workDays, before.milestones[1].workDays! - before.milestones[0].workDays! + 1);
+  const later = summarize(STATE, { iso: '2027-06-01', min: 12 * 60 });
+  assert.equal(later.step, 1);
+  assert.equal(later.target?.date, before.milestones[1].date);
+  assert.ok(later.weeks.at(-1)!.cumulative >= 3450);
 });

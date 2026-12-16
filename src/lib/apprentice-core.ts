@@ -6,7 +6,13 @@ export const WEEK_HRS = 37.5;
 export const DAY_HRS = 7.5;
 export const SHIFT_START_MIN = 7 * 60; // 7:00 AM
 export const SHIFT_END_MIN = 14 * 60 + 45; // 2:45 PM
-export const SCHOOL_DAY_HRS = 6; // 270 hrs over 9 weeks = 30/week, counted toward the term
+export const SCHOOL_DAY_HRS = 6;
+
+/** "9:35 AM" from a minute of the day. */
+export function clockOf(min: number): string {
+  const h = Math.floor(min / 60), m = Math.round(min % 60);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+} // 270 hrs over 9 weeks = 30/week, counted toward the term
 
 /** Pre-apprentice 1,800 hrs (IBEW 353), then 5 terms of 1,650 (EATA's 1,800 less 150 high-school credit each). */
 export const STEPS: { name: string; to: string; lo: number; hi: number; wage: string }[] = [
@@ -124,7 +130,7 @@ export function stepIndex(hrs: number): number {
 
 // ---------- projection ----------
 export interface SchoolBlock { level: number; weeks: number; hrs: number; start: string | null; end: string | null; booked: boolean }
-export interface Milestone { step: number; date: string | null; workDays: number | null; done: boolean }
+export interface Milestone { step: number; date: string | null; workDays: number | null; done: boolean; min?: number /** local minute of day the hours cross the line */ }
 
 /**
  * Projects every milestone forward from `hrs` at 7.5 hrs a workday (6 during trade school),
@@ -146,11 +152,16 @@ export function project(hrs: number, todayIso: string, todayAccrued: number, own
   for (let n = 0; k < STEPS.length && n < 6000; n++, d = addDaysIso(d, 1)) {
     if (isOff(d, own)) continue;
     const rate = inBlock(d) ? SCHOOL_DAY_HRS : DAY_HRS;
-    const add = n === 0 ? Math.max(0, rate - todayAccrued) : rate;
+    const already = n === 0 ? Math.min(rate, todayAccrued) : 0;
+    const add = rate - already;
     if (add <= 0) continue;
+    const dayStart = cum;
     cum += add; days++;
     while (k < STEPS.length && cum >= STEPS[k].hi - 1e-9) {
-      ms[k] = { step: k, date: d, workDays: days, done: false };
+      // hours accrue evenly across the shift, so the line is crossed partway through it
+      const into = already + (STEPS[k].hi - dayStart);
+      const min = Math.round(SHIFT_START_MIN + (into / rate) * (SHIFT_END_MIN - SHIFT_START_MIN));
+      ms[k] = { step: k, date: d, workDays: days, done: false, min: Math.min(SHIFT_END_MIN, Math.max(SHIFT_START_MIN, min)) };
       const b = blocks[k];
       if (b && !b.start) {
         const mon = addDaysIso(d, ((8 - toDate(d).getUTCDay()) % 7) || 7);
@@ -218,7 +229,7 @@ export interface ApprSummary {
   pct: number;
   milestones: Milestone[];
   school: SchoolBlock[];
-  target: { date: string; at: number; workDays: number } | null;
+  target: { date: string; min: number; at: number; workDays: number } | null;
   nextOff: { date: string; label: string } | null;
   weeks: WeekRow[];
   months: MonthRow[];
@@ -261,7 +272,7 @@ export function summarize(st: ApprState, now = zonedNow()): ApprSummary {
   const projAccrued = byWeek.has(thisMon) ? 0 : today.today;
   const { milestones, school } = project(total, projStart, projAccrued, own, st.school);
   const m = milestones[step];
-  const target = m.date ? { date: m.date, at: zonedInstant(m.date, SHIFT_END_MIN), workDays: m.workDays ?? 0 } : null;
+  const target = m.date ? { date: m.date, min: m.min ?? SHIFT_END_MIN, at: zonedInstant(m.date, m.min ?? SHIFT_END_MIN), workDays: m.workDays ?? 0 } : null;
 
   // weekly rows: every logged week, then projected weeks through the week the current step is reached
   const lastWeek = target ? mondayOf(target.date) : thisMon;
