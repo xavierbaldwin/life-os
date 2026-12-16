@@ -6,6 +6,7 @@ import Ribbon from './Ribbon';
 import Breakdown from './Breakdown';
 import PeriodNav, { type Period } from './PeriodNav';
 import TypicalDay from './TypicalDay';
+import TimeMap from './TimeMap';
 import { StackedBars } from './charts';
 import TagDialog, { type TagTarget } from './TagDialog';
 import type { TimeSpan, TimeDay } from '@/lib/timeuse';
@@ -119,6 +120,8 @@ export default function TimeView() {
               )}
               {focus != null && <div style={{ marginTop: 10 }}><button className="btn btn-ghost" onClick={() => setFocus(null)}>Showing {ix.get(focus).name} only · clear</button></div>}
             </section>
+
+            <TimeMap data={t.map} categories={t.categories} label={t.label} onTag={setTag} />
 
             <section className="card">
               <div className="card-head"><h2 className="card-title">Typical day</h2><span className="card-meta">share of {whichLabel} in each category, by time of day</span></div>

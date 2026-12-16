@@ -8,6 +8,7 @@ import { haversine } from './geo';
 import { getCategories, getPlaces, type Category, type Place } from './categories';
 import { nameStops, geocodeKey } from './geocode';
 import { getTrackingStart } from './tracking';
+import { MapAccumulator, type TimeMapData } from './timemap';
 
 export const WORKDAY_MIN = 120; // 2h+ at a Work place = work day
 export const TRACKED_MIN = 360; // 6h+ of real data = the day counts toward averages
@@ -47,6 +48,7 @@ export interface TimeSpan {
   places: Place[];
   placeUse: PlaceUse[];
   suggestions: Suggestion[];
+  map: TimeMapData;
 }
 
 /** First local date the time views cover: the tracking start if set, else the first GPS or WHOOP data. */
@@ -82,6 +84,8 @@ async function buildSpan(startDate: string, endDate: string, meta: Pick<TimeSpan
   const days: TimeDay[] = [];
   const use = new Map<number, PlaceUse>();
   const loose: { lat: number; lon: number; name: string; minutes: number; date: string; end: number }[] = [];
+  const elsewhereId = cats.find((c) => c.key === 'elsewhere')!.id;
+  const mapAcc = new MapAccumulator(places, elsewhereId, nDays <= 31);
   const prof = { work: {} as Record<string, number[]>, off: {} as Record<string, number[]>, all: {} as Record<string, number[]> };
   const profDays = { work: 0, off: 0, all: 0 };
   const addSlots = (target: Record<string, number[]>, catId: number, s: number, e: number, dayStart: number) => {
@@ -120,6 +124,7 @@ async function buildSpan(startDate: string, endDate: string, meta: Pick<TimeSpan
         use.set(s.placeId, u);
       }
     }
+    mapAcc.addDay(a, b.start.getTime(), date);
     for (const st of a.stops) if (st.label === 'elsewhere') loose.push({ lat: st.lat, lon: st.lon, name: st.name, minutes: st.minutes, date, end: st.end });
   }
 
@@ -166,6 +171,7 @@ async function buildSpan(startDate: string, endDate: string, meta: Pick<TimeSpan
     profile: { slotMinutes: SLOT_MIN, days: profDays.all, work: norm(prof.work, profDays.work), off: norm(prof.off, profDays.off), all: norm(prof.all, profDays.all) },
     categories: cats, places,
     placeUse: [...use.values()].map((u) => ({ ...u, minutes: Math.round(u.minutes) })).sort((a, b) => b.minutes - a.minutes),
+    map: await mapAcc.finish(),
     suggestions: top.map((c) => ({ name: c.name, minutes: Math.round(c.minutes), visits: c.visits, days: c.dates.size, lastSeen: c.lastSeen, lat: Number(c.lat.toFixed(6)), lon: Number(c.lon.toFixed(6)) })),
   };
 }
