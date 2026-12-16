@@ -27,6 +27,7 @@ export default function TimeView() {
   const [focus, setFocus] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [tag, setTag] = useState<TagTarget | null>(null);
+  const [allPlaces, setAllPlaces] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -166,8 +167,17 @@ export default function TimeView() {
               <div className="card">
                 <div className="card-head"><h2 className="card-title">Top places</h2><span className="card-meta">{t.label}</span></div>
                 {t.placeUse.length === 0 ? <div className="stat-empty">Tag places to see them here.</div> : (
-                  <Breakdown total={t.placeUse.reduce((a, p) => a + p.minutes, 0)}
-                    rows={t.placeUse.slice(0, 10).map((p) => ({ id: p.placeId, name: p.name, color: ix.get(p.categoryId).color, minutes: p.minutes, sub: `${p.visits}×` }))} />
+                  <>
+                    <div style={allPlaces && t.placeUse.length > 15 ? { maxHeight: 520, overflowY: 'auto' } : undefined}>
+                      <Breakdown total={t.placeUse.reduce((a, p) => a + p.minutes, 0)}
+                        rows={(allPlaces ? t.placeUse : t.placeUse.slice(0, 5)).map((p) => ({ id: p.placeId, name: p.name, color: ix.get(p.categoryId).color, minutes: p.minutes, sub: `${ix.get(p.categoryId).name} · ${p.visits}×` }))} />
+                    </div>
+                    {t.placeUse.length > 5 && (
+                      <button className="btn btn-ghost" style={{ marginTop: 8 }} onClick={() => setAllPlaces(!allPlaces)}>
+                        {allPlaces ? 'Show top 5' : `Show all ${t.placeUse.length} places`}
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
               <div className="card">
