@@ -1,17 +1,26 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import MapView from './MapView';
 import TagDialog, { type TagTarget } from './TagDialog';
 import type { TimeSpan } from '@/lib/timeuse';
 import { api, catIndex, fmtDur, type Cat } from './ui';
 
-const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263', '#6ec4f2', '#f2b880', '#c2a0f7', '#8fd18f', '#f08fbf', '#a6abb4'];
+// 8 hues in three tones, plus neutrals and earth tones
+const PALETTE_ROWS: { label: string; colors: string[] }[] = [
+  { label: 'Bright', colors: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'] },
+  { label: 'Light', colors: ['#84b9f3', '#f2a77f', '#5fd4b8', '#f0c25a', '#f08fbf', '#6fd17d', '#c2b6f7', '#f4a0a1'] },
+  { label: 'Deep', colors: ['#1b64be', '#b4481a', '#00786a', '#9c6a00', '#b02f67', '#0a7d1c', '#6a4ce2', '#c03b3c'] },
+  { label: 'Other', colors: ['#6ec4f2', '#2bc4c4', '#c7d93d', '#ff9f1c', '#d97be0', '#d9c9a3', '#8b6f5c', '#a6abb4'] },
+];
 
 function CategoryRow({ c, onChange }: { c: Cat; onChange: () => void }) {
   const [name, setName] = useState(c.name);
   const [open, setOpen] = useState(false);
+  const [custom, setCustom] = useState(c.color);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => setName(c.name), [c.name]);
+  useEffect(() => setCustom(c.color), [c.color]);
   const patch = async (body: Record<string, unknown>) => {
     await api('/api/data/categories', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id, ...body }) });
     onChange();
@@ -28,8 +37,16 @@ function CategoryRow({ c, onChange }: { c: Cat; onChange: () => void }) {
       <td>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== c.name && patch({ name })} style={{ padding: '5px 8px' }} />
         {open && (
-          <div className="swatches" style={{ marginTop: 6 }}>
-            {PALETTE.map((col) => <button key={col} className={`swatch ${col === c.color ? 'on' : ''}`} style={{ background: col }} onClick={() => { setOpen(false); patch({ color: col }); }} aria-label={col} />)}
+          <div style={{ marginTop: 8, display: 'grid', gap: 6 }}>
+            {PALETTE_ROWS.map((row) => (
+              <div key={row.label} className="swatches">
+                {row.colors.map((col) => <button key={col} className={`swatch ${col.toLowerCase() === c.color.toLowerCase() ? 'on' : ''}`} style={{ background: col }} onClick={() => { setOpen(false); patch({ color: col }); }} aria-label={col} title={col} />)}
+              </div>
+            ))}
+            <label className="swatches" style={{ alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input type="color" value={custom} onChange={(e) => { const col = e.target.value; setCustom(col); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => patch({ color: col }), 500); }} style={{ width: 28, height: 24, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }} aria-label="Custom colour" />
+              <span className="faint" style={{ fontSize: 12 }}>Custom colour</span>
+            </label>
           </div>
         )}
       </td>

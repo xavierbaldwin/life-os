@@ -5,7 +5,7 @@ export interface Category { id: number; key: string | null; name: string; color:
 export interface Place { id: number; name: string; lat: number; lon: number; radius_m: number; category_id: number | null }
 
 /** Colours offered for new categories (validated categorical slots, dark mode). */
-export const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263', '#6ec4f2', '#f2b880', '#c2a0f7', '#8fd18f', '#f08fbf', '#a6abb4'];
+export const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263', '#84b9f3', '#f2a77f', '#5fd4b8', '#f0c25a', '#f08fbf', '#6fd17d', '#c2b6f7', '#f4a0a1', '#1b64be', '#b4481a', '#00786a', '#9c6a00', '#b02f67', '#0a7d1c', '#6a4ce2', '#c03b3c', '#6ec4f2', '#2bc4c4', '#c7d93d', '#ff9f1c', '#d97be0', '#d9c9a3', '#8b6f5c', '#a6abb4'];
 
 export async function getCategories(): Promise<Category[]> {
   return q<Category>('select id, key, name, color, sort, system from category order by sort, id');

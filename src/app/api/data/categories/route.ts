@@ -1,5 +1,4 @@
 import { getCategories, createCategory, updateCategory, deleteCategory } from '@/lib/categories';
-import { invalidateAll } from '@/lib/cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,8 +16,8 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   const b = await req.json();
+  // names and colours are resolved at display time, so cached days stay valid
   await updateCategory(Number(b.id), { name: b.name, color: b.color });
-  await invalidateAll();
   return Response.json(await getCategories());
 }
 
