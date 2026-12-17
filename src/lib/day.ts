@@ -42,6 +42,8 @@ export interface WhoopDay {
   };
   naps: { start: string; end: string; asleep_h: number }[];
   workouts: { id: string; sport: string; start: string; end: string; strain: number | null; avg_hr: number | null; max_hr: number | null; kcal: number | null; distance_m: number | null }[];
+  /** averages over the 30 days before this day, for context */
+  baseline: Record<'recovery' | 'hrv_ms' | 'resting_hr' | 'spo2_pct' | 'skin_temp_c' | 'strain' | 'kcal' | 'steps' | 'avg_hr' | 'asleep_h' | 'performance_pct' | 'respiratory_rate', number | null>;
 }
 
 export interface DayPayload {
@@ -171,6 +173,17 @@ export async function getWhoopDay(start: Date, end: Date): Promise<WhoopDay> {
     : await one<any>('select * from whoop_cycle where start_at >= $1 and start_at < $2 order by start_at desc limit 1', [new Date(start.getTime() - 6 * 3_600_000), end]);
   const naps = await q<any>('select * from whoop_sleep where nap = true and start_at >= $1 and start_at < $2 order by start_at', [start, end]);
   const workouts = await q<any>('select * from whoop_workout where start_at >= $1 and start_at < $2 order by start_at', [start, end]);
+  const from = new Date(start.getTime() - 30 * 86_400_000);
+  const [bc, br, bs] = await Promise.all([
+    one<any>(`select avg(strain) strain, avg(kilojoule) / 4.184 kcal, avg(steps) steps, avg(avg_hr) avg_hr
+                from whoop_cycle where start_at >= $1 and start_at < $2 and strain is not null`, [from, start]),
+    one<any>(`select avg(r.recovery_score) recovery, avg(r.hrv_ms) hrv_ms, avg(r.resting_hr) resting_hr, avg(r.spo2_pct) spo2_pct, avg(r.skin_temp_c) skin_temp_c
+                from whoop_recovery r join whoop_cycle c on c.id = r.cycle_id
+               where c.start_at >= $1 and c.start_at < $2 and r.recovery_score is not null`, [from, start]),
+    one<any>(`select avg((in_bed_ms - awake_ms) / 3600000.0) asleep_h, avg(performance_pct) performance_pct, avg(respiratory_rate) respiratory_rate
+                from whoop_sleep where nap = false and end_at >= $1 and end_at < $2 and in_bed_ms is not null`, [from, start]),
+  ]);
+  const n = (v: unknown) => (v == null ? null : Number(v));
 
   return {
     recovery: rec?.recovery_score ?? null,
@@ -198,6 +211,11 @@ export async function getWhoopDay(start: Date, end: Date): Promise<WhoopDay> {
       strain: w.strain != null ? Math.round(w.strain * 10) / 10 : null, avg_hr: w.avg_hr, max_hr: w.max_hr,
       kcal: w.kilojoule != null ? Math.round(w.kilojoule / 4.184) : null, distance_m: w.distance_m,
     })),
+    baseline: {
+      recovery: n(br?.recovery), hrv_ms: n(br?.hrv_ms), resting_hr: n(br?.resting_hr), spo2_pct: n(br?.spo2_pct), skin_temp_c: n(br?.skin_temp_c),
+      strain: n(bc?.strain), kcal: n(bc?.kcal), steps: n(bc?.steps), avg_hr: n(bc?.avg_hr),
+      asleep_h: n(bs?.asleep_h), performance_pct: n(bs?.performance_pct), respiratory_rate: n(bs?.respiratory_rate),
+    },
   };
 }
 

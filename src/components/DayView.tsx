@@ -42,6 +42,84 @@ function StageBar({ s }: { s: NonNullable<DayPayload['whoop']['sleep']> }) {
   );
 }
 
+type Whoop = DayPayload['whoop'];
+type Dir = 'up' | 'down' | null; // which way is better
+
+function BodyStat({ label, value, unit, base, cur, better, fmt, color, sub }: {
+  label: string; value: string; unit?: string; base?: number | null; cur?: number | null; better?: Dir; fmt?: (v: number) => string; color?: string; sub?: string;
+}) {
+  let delta: React.ReactNode = null;
+  if (cur != null && base != null && fmt) {
+    const d = cur - base;
+    const tiny = Math.abs(d) < Math.max(0.005 * Math.abs(base), 1e-9);
+    const good = better == null || tiny ? null : (d > 0) === (better === 'up');
+    delta = (
+      <span className="bstat-delta" style={{ color: good == null ? 'var(--text-3)' : good ? 'var(--good)' : 'var(--bad)' }}>
+        {tiny ? '■' : d > 0 ? '▲' : '▼'} {tiny ? 'on' : fmt(Math.abs(d))} <span className="faint">· avg {fmt(base)}</span>
+      </span>
+    );
+  }
+  return (
+    <div className="bstat">
+      <div className="bstat-lbl">{color && <span className="dot" style={{ background: color }} />}{label}</div>
+      <div className="bstat-val">{value}{unit && value !== '–' && <span className="stat-unit">{unit}</span>}</div>
+      {sub && <div className="bstat-sub">{sub}</div>}
+      {delta}
+    </div>
+  );
+}
+
+function BodyCard({ w, tz }: { w: Whoop; tz?: string }) {
+  const b = w.baseline;
+  const st = recoveryStatus(w.recovery);
+  const kcal = w.kilojoule != null ? w.kilojoule / 4.184 : null;
+  const f0 = (v: number) => fmtNum(v), f1 = (v: number) => fmtNum(v, 1);
+  const hm = (v: number) => fmtHours(v);
+  const s = w.sleep;
+  const any = w.recovery != null || w.strain != null || s != null || w.steps != null;
+  return (
+    <div className="card">
+      <div className="card-head"><h2 className="card-title">Body</h2><span className="card-meta">WHOOP · vs your 30-day average</span></div>
+      {!any ? <div className="stat-empty">No WHOOP data for this day.</div> : (
+        <>
+          <div className="bstat-grid">
+            <BodyStat label="Recovery" color={st?.color} value={w.recovery != null ? fmtNum(w.recovery) : '–'} unit="%" sub={st ? st.label : undefined} cur={w.recovery} base={b.recovery} better="up" fmt={(v) => `${f0(v)}%`} />
+            <BodyStat label="HRV" value={w.hrv_ms != null ? fmtNum(w.hrv_ms) : '–'} unit="ms" cur={w.hrv_ms} base={b.hrv_ms} better="up" fmt={(v) => `${f0(v)} ms`} />
+            <BodyStat label="Resting HR" value={w.resting_hr != null ? fmtNum(w.resting_hr) : '–'} unit="bpm" cur={w.resting_hr} base={b.resting_hr} better="down" fmt={(v) => `${f0(v)} bpm`} />
+            <BodyStat label="Strain" value={w.strain != null ? fmtNum(w.strain, 1) : '–'} unit="/ 21" cur={w.strain} base={b.strain} fmt={f1} />
+            <BodyStat label="Steps" value={w.steps != null ? fmtNum(w.steps) : '–'} cur={w.steps} base={b.steps} fmt={f0} />
+            <BodyStat label="Calories" value={kcal != null ? fmtNum(kcal) : '–'} unit="kcal" cur={kcal} base={b.kcal} fmt={(v) => `${f0(v)}`} />
+            <BodyStat label="Heart rate" value={w.avg_hr != null ? fmtNum(w.avg_hr) : '–'} unit="avg bpm" sub={w.max_hr != null ? `Max ${fmtNum(w.max_hr)} bpm` : undefined} cur={w.avg_hr} base={b.avg_hr} fmt={(v) => `${f0(v)} bpm`} />
+            <BodyStat label="Blood oxygen" value={w.spo2_pct != null ? fmtNum(w.spo2_pct, 1) : '–'} unit="%" cur={w.spo2_pct} base={b.spo2_pct} fmt={(v) => `${f1(v)}%`} />
+            <BodyStat label="Skin temp" value={w.skin_temp_c != null ? fmtNum(w.skin_temp_c, 1) : '–'} unit="°C" cur={w.skin_temp_c} base={b.skin_temp_c} fmt={(v) => `${f1(v)}°`} />
+          </div>
+
+          <div className="bstat-section">
+            <div className="card-head" style={{ marginBottom: 4 }}>
+              <h3 className="card-title">Sleep</h3>
+              {s && <span className="card-meta">{fmtClock(s.start, tz)} – {fmtClock(s.end, tz)}</span>}
+            </div>
+            {s ? (
+              <>
+                <div className="bstat-grid">
+                  <BodyStat label="Asleep" value={fmtHours(s.asleep_h)} sub={`${fmtHours(s.in_bed_h)} in bed`} cur={s.asleep_h} base={b.asleep_h} better="up" fmt={hm} />
+                  <BodyStat label="Performance" value={s.performance_pct != null ? fmtNum(s.performance_pct) : '–'} unit="%" cur={s.performance_pct} base={b.performance_pct} better="up" fmt={(v) => `${f0(v)}%`} />
+                  <BodyStat label="Respiratory rate" value={s.respiratory_rate != null ? fmtNum(s.respiratory_rate, 1) : '–'} unit="rpm" cur={s.respiratory_rate} base={b.respiratory_rate} fmt={f1} />
+                </div>
+                <StageBar s={s} />
+                <div className="muted" style={{ marginTop: 8, fontSize: 12.5 }}>
+                  Efficiency {fmtNum(s.efficiency_pct)}% · Consistency {fmtNum(s.consistency_pct)}% · {s.disturbances ?? '–'} disturbances
+                </div>
+              </>
+            ) : <div className="stat-empty">No sleep recorded.</div>}
+            {w.naps.length > 0 && <div className="muted" style={{ marginTop: 8 }}>Naps: {w.naps.map((n) => `${fmtClock(n.start, tz)} (${fmtHours(n.asleep_h)})`).join(', ')}</div>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function DayView({ date }: { date: string }) {
   const router = useRouter();
   const [d, setD] = useState<DayPayload | null>(null);
@@ -202,12 +280,8 @@ export default function DayView({ date }: { date: string }) {
             </section>
 
             {/* ---- body detail ---- */}
-            <section className="grid grid-2">
-              <div className="card">
-                <div className="card-head"><h2 className="card-title">Sleep</h2>{w.sleep && <span className="card-meta">Efficiency {fmtNum(w.sleep.efficiency_pct)}% · {w.sleep.disturbances ?? '–'} disturbances</span>}</div>
-                {w.sleep ? <StageBar s={w.sleep} /> : <div className="stat-empty">No sleep recorded.</div>}
-                {w.naps.length > 0 && <div className="muted" style={{ marginTop: 10 }}>Naps: {w.naps.map((n) => `${fmtClock(n.start, tz)} (${fmtHours(n.asleep_h)})`).join(', ')}</div>}
-              </div>
+            <section className="grid grid-main" style={{ alignItems: 'start' }}>
+              <BodyCard w={w} tz={tz} />
               <div className="card">
                 <div className="card-head"><h2 className="card-title">Workouts</h2><span className="card-meta">{w.kilojoule != null ? `${fmtNum(w.kilojoule / 4.184)} kcal burned today` : ''}</span></div>
                 {w.workouts.length === 0 ? <div className="stat-empty">None.</div> : (
