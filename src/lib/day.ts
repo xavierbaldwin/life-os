@@ -2,13 +2,13 @@
 import { q, one } from './db';
 import { env } from './env';
 import { classify, overlaySleep, type GpsPoint, type Label, type Segment } from './classify';
-import { thin } from './geo';
+import { thin, haversine } from './geo';
 import { dayBounds, localDate } from './time';
 import { nameStops, geocodeKey } from './geocode';
 import { getCategories, getPlaces, type Category, type Place } from './categories';
 import { getTrackingStart } from './tracking';
 
-export const VERSION = 7; // bump to recompute cached days after logic changes
+export const VERSION = 8; // bump to recompute cached days after logic changes
 const SEED_MS = 12 * 3_600_000;
 
 export interface DaySegment extends Segment { categoryId: number }
@@ -104,6 +104,21 @@ async function computeActivity(start: Date, end: Date, places: Place[], cats: Ca
     const minGap = s.label === 'driving' ? 25 : 8;
     const coords = thin(s.coords.map(([lon, lat]) => ({ lon, lat })), minGap).map((p) => [Number(p.lon.toFixed(6)), Number(p.lat.toFixed(6))] as [number, number]);
     return { ...s, coords, categoryId: catOf(s) };
+  });
+
+  // Join each drive/walk to the stop it left and the stop it reached, so short trips with few points still draw.
+  const anchor = (s: DaySegment | undefined, end: 'last' | 'first'): [number, number] | null => {
+    if (!s || s.label === 'unknown') return null;
+    if (s.lat != null && s.lon != null && s.label !== 'driving' && s.label !== 'walking') return [Number(s.lon.toFixed(6)), Number(s.lat.toFixed(6))];
+    const c = end === 'last' ? s.coords[s.coords.length - 1] : s.coords[0];
+    return c ?? null;
+  };
+  segments.forEach((s, i) => {
+    if (s.label !== 'driving' && s.label !== 'walking') return;
+    const a = anchor(segments[i - 1], 'last'), b = anchor(segments[i + 1], 'first');
+    const near = (p: [number, number] | null, q: [number, number] | undefined) => p && (!q || haversine(p[1], p[0], q[1], q[0]) < 5000);
+    if (a && near(a, s.coords[0])) s.coords = [a, ...s.coords];
+    if (b && near(b, s.coords[s.coords.length - 1])) s.coords = [...s.coords, b];
   });
 
   const totals: Record<string, number> = {};
