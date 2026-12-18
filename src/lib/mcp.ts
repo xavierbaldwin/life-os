@@ -2,7 +2,8 @@
 import { getDay } from './day';
 import { getLastDays, getPeriod, getBodyPeriod } from './timeuse';
 import { localDate, fmtTime, isDateStr } from './time';
-import { one } from './db';
+import { one, q, getKV } from './db';
+import { dayBounds } from './time';
 import { getCategories, findCategoryByName, createCategory, savePlace, getPlaces } from './categories';
 import { getState, logWeek, addDaysOff, removeDayOff, setSchool, siteHours } from './apprentice';
 import { summarize, STEPS, TOTAL_HRS, mondayOf, clockOf } from './apprentice-core';
@@ -48,6 +49,17 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {
       period: { type: 'string', enum: ['week', 'month', 'year', 'all'], description: 'default month' },
       anchor: { type: 'string', description: 'YYYY-MM-DD inside the period, default today' },
+    } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'gps_trace',
+    title: 'GPS trace (troubleshooting)',
+    description: 'Raw GPS points for a time window on one day, for troubleshooting missing or odd data: every point with time, accuracy, speed, motion and battery, how late it reached the server, which points the classifier ignores (accuracy worse than 150 m), gaps of 2+ minutes, and the GPS app\'s latest reported settings.',
+    inputSchema: { type: 'object', properties: {
+      date: { type: 'string', description: 'YYYY-MM-DD, default today' },
+      from: { type: 'string', description: 'HH:MM local, default 00:00' },
+      to: { type: 'string', description: 'HH:MM local, default 24:00' },
     } },
     annotations: { readOnlyHint: true },
   },
@@ -168,6 +180,37 @@ async function callTool(name: string, a: Json): Promise<{ text: string; data?: J
         text: [b.label, `Work days: ${c(b.compare.work)}`, `Days off: ${c(b.compare.off)}`, 'date | day | recovery | hrv | rhr | sleep_h | strain | steps', ...rows].join('\n'),
         data: b,
       };
+    }
+    case 'gps_trace': {
+      const date = isDateStr(a.date) ? a.date : localDate();
+      const { start, end } = await dayBounds(date);
+      const hm = (v: unknown, d: number) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(v ?? '')); return m ? Number(m[1]) * 60 + Number(m[2]) : d; };
+      const from = new Date(start.getTime() + hm(a.from, 0) * 60_000);
+      const to = new Date(Math.min(end.getTime(), start.getTime() + hm(a.to, 24 * 60) * 60_000));
+      const rows = await q<{ t: string; lat: number; lon: number; acc: number | null; spd: number | null; motion: string[]; bat: number | null; lag: number; src: string }>(
+        `select (extract(epoch from ts) * 1000)::bigint t, lat, lon, accuracy_m acc, speed_mps spd, motion, battery bat,
+                extract(epoch from received_at - ts)::int lag, source src
+           from location_point where ts >= $1 and ts < $2 order by ts`, [from, to]);
+      const before = await one<{ t: string }>(`select (extract(epoch from max(ts)) * 1000)::bigint t from location_point where ts < $1`, [from]);
+      const after = await one<{ t: string }>(`select (extract(epoch from min(ts)) * 1000)::bigint t from location_point where ts >= $1`, [to]);
+      const ov = await getKV<Record<string, unknown>>('overland_last');
+      const tm = (ms: number) => fmtTime(new Date(ms));
+      const gaps: string[] = [];
+      let prev = before?.t ? Number(before.t) : from.getTime();
+      for (const r of rows) { const t = Number(r.t); if (t - prev >= 120_000) gaps.push(`${tm(prev)} → ${tm(t)} (${Math.round((t - prev) / 60000)} min)`); prev = t; }
+      const endT = after?.t ? Number(after.t) : to.getTime();
+      if (endT - prev >= 120_000) gaps.push(`${tm(prev)} → ${after?.t ? tm(endT) : 'window end'} (${Math.round((endT - prev) / 60000)} min)`);
+      const dropped = rows.filter((r) => r.acc != null && r.acc > 150).length;
+      const shown = rows.length > 300 ? rows.filter((_, i) => i % Math.ceil(rows.length / 300) === 0) : rows;
+      const lines = [
+        `${date} ${tm(from.getTime())}–${tm(to.getTime())}: ${rows.length} points (${dropped} ignored for accuracy > 150 m)`,
+        `Last point before window: ${before?.t ? tm(Number(before.t)) : 'none'} · first after: ${after?.t ? tm(Number(after.t)) : 'none'}`,
+        gaps.length ? `Gaps of 2+ min: ${gaps.join('; ')}` : 'No gaps of 2+ min.',
+        `GPS app latest batch: ${ov ? JSON.stringify(ov) : 'unknown'}`,
+        rows.length > shown.length ? `Showing every ${Math.ceil(rows.length / 300)}th point:` : 'Points (time · lat,lon · accuracy · speed · motion · battery · reached server after):',
+        ...shown.map((r) => `${tm(Number(r.t))} · ${r.lat.toFixed(5)},${r.lon.toFixed(5)} · ±${r.acc ?? '?'}m${r.acc != null && r.acc > 150 ? ' (ignored)' : ''} · ${r.spd != null ? `${Math.round(r.spd * 3.6)} km/h` : '–'} · ${r.motion?.join('+') || '–'} · ${r.bat != null ? Math.round(r.bat * 100) + '%' : '–'} · ${r.lag >= 120 ? `${Math.round(r.lag / 60)} min` : `${r.lag}s`}${r.src !== 'overland' ? ` · ${r.src}` : ''}`),
+      ];
+      return { text: lines.join('\n') };
     }
     case 'list_places': {
       const [places, cats] = await Promise.all([getPlaces(), getCategories()]);

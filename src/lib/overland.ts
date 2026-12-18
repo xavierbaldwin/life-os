@@ -34,6 +34,9 @@ export async function ingestOverland(body: any): Promise<number> {
   const n = Number(r[0]?.n || 0);
   const minT = Math.min(...t), maxT = Math.max(...t);
   await invalidateDays(new Date(minT), new Date(maxT));
-  await setKV('overland_last', { at: new Date().toISOString(), points: n, latest: new Date(maxT).toISOString(), battery: bat[bat.length - 1] });
+  // keep the app's own settings/state from the newest point, for troubleshooting gaps
+  const lastProps = { ...(feats[feats.length - 1]?.properties || {}) };
+  for (const k of ['timestamp', 'altitude', 'speed', 'horizontal_accuracy', 'vertical_accuracy', 'course', 'course_accuracy', 'speed_accuracy']) delete lastProps[k];
+  await setKV('overland_last', { at: new Date().toISOString(), points: n, latest: new Date(maxT).toISOString(), battery: bat[bat.length - 1], batch: feats.length, props: lastProps });
   return n;
 }
