@@ -201,7 +201,7 @@ export default function TimeView() {
           </div>
         )}
       </main>
-      {t && <TagDialog target={tag} categories={t.categories} onClose={() => setTag(null)} onSaved={load} />}
+      {t && <TagDialog target={tag} categories={t.categories} places={t.places} onClose={() => setTag(null)} onSaved={load} />}
     </>
   );
 }

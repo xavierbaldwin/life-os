@@ -8,7 +8,7 @@ import { nameStops, geocodeKey } from './geocode';
 import { getCategories, getPlaces, type Category, type Place } from './categories';
 import { getTrackingStart } from './tracking';
 
-export const VERSION = 8; // bump to recompute cached days after logic changes
+export const VERSION = 9; // bump to recompute cached days after logic changes
 const SEED_MS = 12 * 3_600_000;
 
 export interface DaySegment extends Segment { categoryId: number }

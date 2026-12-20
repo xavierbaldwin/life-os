@@ -164,7 +164,7 @@ export default function PlacesView() {
           </div>
         )}
       </main>
-      {t && <TagDialog target={tag} categories={t.categories} onClose={() => { setTag(null); setPick(null); }} onSaved={load} />}
+      {t && <TagDialog target={tag} categories={t.categories} places={t.places} onClose={() => { setTag(null); setPick(null); }} onSaved={load} />}
     </>
   );
 }

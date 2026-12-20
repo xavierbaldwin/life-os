@@ -106,3 +106,24 @@ test('overlapping sleeps are merged, never double counted', () => {
   assert.equal(total, 600);
   assert.deepEqual(r.segments.map((s) => [s.label, mins(s)]), [['sleep', 420], ['unknown', 180]]);
 });
+
+test('two nearby untagged stops stay two stops, each with its own pin', () => {
+  const A = { lat: 43.7000, lon: -79.4000 };
+  const B = { lat: 43.7040, lon: -79.4000 }; // ~445 m north
+  const pts = [
+    ...stay(A, DAY + 12 * 60 * MIN, 40, 2),
+    ...track(A, B, DAY + 12 * 60 * MIN + 41 * MIN, 1, ['walking'], 0.5),
+    ...stay(B, DAY + 12 * 60 * MIN + 43 * MIN, 50, 2),
+  ];
+  const r = classify(pts, [], DAY + 12 * 60 * MIN, DAY + 14 * 60 * MIN);
+  const stops = r.segments.filter((s) => s.label === 'elsewhere');
+  assert.equal(stops.length, 2, r.segments.map((s) => `${s.label}:${mins(s).toFixed(0)}`).join(' '));
+  assert.ok(Math.abs(stops[0].lat! - A.lat) < 0.0005 && Math.abs(stops[1].lat! - B.lat) < 0.0005);
+});
+
+test('GPS jitter at one stop does not split it', () => {
+  const A = { lat: 43.7000, lon: -79.4000 };
+  const pts = stay(A, DAY + 12 * 60 * MIN, 90, 3).map((p, i) => (i % 7 === 3 ? { ...p, lat: p.lat + 0.0012 } : p)); // ~130 m jumps
+  const r = classify(pts, [], DAY + 12 * 60 * MIN, DAY + 13.5 * 60 * MIN);
+  assert.equal(r.segments.filter((s) => s.label === 'elsewhere').length, 1);
+});

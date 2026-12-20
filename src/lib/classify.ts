@@ -152,6 +152,46 @@ function smooth(ivs: Iv[]): Iv[] {
   return list;
 }
 
+const SPLIT_M = 250;          // points this far from the current cluster start a new stop
+const MIN_STOP_MS = 8 * 60_000;
+
+/**
+ * An untagged stop can hide two nearby places (a short walk or drive between them gets smoothed away),
+ * which would put its pin halfway between them. Split it wherever the points move to a new cluster
+ * and stay there for a while.
+ */
+function splitStop(iv: Iv): Iv[] {
+  if (iv.label !== 'elsewhere' || iv.pts.length < 4) return [iv];
+  const groups: { s: number; pts: P[]; lat: number; lon: number }[] = [];
+  for (const p of iv.pts) {
+    const g = groups[groups.length - 1];
+    if (g && haversine(g.lat, g.lon, p.lat, p.lon) < SPLIT_M) {
+      g.pts.push(p);
+      g.lat += (p.lat - g.lat) / g.pts.length;
+      g.lon += (p.lon - g.lon) / g.pts.length;
+    } else groups.push({ s: g ? p.t : iv.s, pts: [p], lat: p.lat, lon: p.lon });
+  }
+  if (groups.length < 2) return [iv];
+  // fold brief clusters (GPS jumps, walking between) into the neighbour before them
+  const kept: typeof groups = [];
+  groups.forEach((g, i) => {
+    const end = groups[i + 1]?.s ?? iv.e;
+    if (end - g.s >= MIN_STOP_MS || !kept.length) kept.push({ ...g, pts: [...g.pts] });
+    else kept[kept.length - 1].pts.push(...g.pts);
+  });
+  // a leading brief cluster: fold it forward
+  if (kept.length > 1 && (kept[1].s - kept[0].s) < MIN_STOP_MS) { kept[1] = { ...kept[1], s: kept[0].s, pts: [...kept[0].pts, ...kept[1].pts] }; kept.shift(); }
+  // neighbours that came back to the same spot are one stop
+  const out: typeof kept = [];
+  for (const g of kept) {
+    const last = out[out.length - 1];
+    if (last && haversine(last.lat, last.lon, g.lat, g.lon) < SPLIT_M) last.pts.push(...g.pts);
+    else out.push(g);
+  }
+  if (out.length < 2) return [iv];
+  return out.map((g, i) => ({ ...iv, s: i === 0 ? iv.s : g.s, e: out[i + 1]?.s ?? iv.e, pts: g.pts, dist: 0 }));
+}
+
 /**
  * @param raw     points covering the window, plus any points shortly before it (used as a seed)
  * @param winStart start of the day (ms)
@@ -199,7 +239,7 @@ export function classify(raw: GpsPoint[], places: PlaceDef[], winStart: number, 
     .map((iv) => ({ ...iv, s: Math.max(iv.s, winStart), e: Math.min(iv.e, winEnd) }))
     .filter((iv) => iv.e > iv.s);
 
-  const smoothed = smooth(clipped);
+  const smoothed = smooth(clipped).flatMap(splitStop);
 
   const placeById = new Map(places.map((p) => [p.id, p]));
   const segments: Segment[] = smoothed.map((iv) => {

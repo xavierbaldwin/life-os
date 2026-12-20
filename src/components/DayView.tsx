@@ -270,7 +270,7 @@ export default function DayView({ date }: { date: string }) {
                         <span><div className="title">{title}</div>{sub && <div className="sub">{sub}</div>}</span>
                         <span className="right tnum">
                           {fmtDur(mins)}
-                          {taggable && <div><button className="btn tag-btn" style={{ marginTop: 4 }} onClick={() => setTag({ name: s.placeName?.split(',')[0] || '', lat: s.lat!, lon: s.lon! })}>Tag</button></div>}
+                          {taggable && <div><button className="btn tag-btn" style={{ marginTop: 4 }} onClick={() => setTag({ name: s.placeName?.split(',')[0] || '', lat: s.lat!, lon: s.lon!, points: s.coords })}>Tag</button></div>}
                         </span>
                       </li>
                     );
@@ -300,7 +300,7 @@ export default function DayView({ date }: { date: string }) {
           </div>
         )}
       </main>
-      {d && <TagDialog target={tag} categories={d.categories} onClose={() => setTag(null)} onSaved={load} />}
+      {d && <TagDialog target={tag} categories={d.categories} places={d.places} onClose={() => setTag(null)} onSaved={load} />}
     </>
   );
 }
