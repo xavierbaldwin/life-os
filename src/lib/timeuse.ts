@@ -159,7 +159,7 @@ async function buildSpan(startDate: string, endDate: string, meta: Pick<TimeSpan
       clusters.push({ lat: s.lat, lon: s.lon, repLat: s.lat, repLon: s.lon, name: s.name, minutes: s.minutes, visits: 1, days: 0, lastSeen: s.end, dates: new Set([s.date]), n: 1 });
     }
   }
-  const top = clusters.filter((c) => c.minutes >= 20).sort((a, b) => b.minutes - a.minutes).slice(0, 12);
+  const top = clusters.filter((c) => c.minutes >= 5).sort((a, b) => b.minutes - a.minutes).slice(0, 30);
   const unnamed = top.filter((c) => !c.name).map((c) => ({ lat: c.repLat, lon: c.repLon }));
   if (unnamed.length) {
     const names = await nameStops(unnamed, 4);

@@ -8,7 +8,9 @@ import { nameStops, geocodeKey } from './geocode';
 import { getCategories, getPlaces, type Category, type Place } from './categories';
 import { getTrackingStart } from './tracking';
 
-export const VERSION = 9; // bump to recompute cached days after logic changes
+export const VERSION = 10; // bump to recompute cached days after logic changes
+/** A stop this long counts: it gets a name, shows in untagged spots and can be tagged. Matches the Day timeline's Tag button. */
+export const STOP_MIN_MS = 5 * 60_000;
 const SEED_MS = 12 * 3_600_000;
 
 export interface DaySegment extends Segment { categoryId: number }
@@ -126,7 +128,7 @@ async function computeActivity(start: Date, end: Date, places: Place[], cats: Ca
   for (const k of Object.keys(totals)) totals[k] = Math.round(totals[k]);
 
   const stops: Stop[] = segments
-    .filter((s) => (s.label === 'place' || s.label === 'elsewhere') && s.lat != null && s.end - s.start >= 10 * 60_000)
+    .filter((s) => (s.label === 'place' || s.label === 'elsewhere') && s.lat != null && s.end - s.start >= STOP_MIN_MS)
     .map((s) => ({ start: s.start, end: s.end, minutes: Math.round((s.end - s.start) / 60_000), label: s.label, categoryId: s.categoryId, name: s.placeName || '', lat: s.lat!, lon: s.lon!, placeId: s.placeId }));
 
   const inDay = pts.filter((p) => p.t >= winStart);

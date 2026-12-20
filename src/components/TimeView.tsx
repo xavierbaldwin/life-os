@@ -185,7 +185,7 @@ export default function TimeView() {
               </div>
               <div className="card">
                 <div className="card-head"><h2 className="card-title">Untagged spots</h2><span className="card-meta">where you spend time without a label</span></div>
-                {t.suggestions.length === 0 ? <div className="stat-empty">Nothing here. Stops of 10+ min that aren’t tagged show up in this list.</div> : (
+                {t.suggestions.length === 0 ? <div className="stat-empty">Nothing here. Stops of 5+ min that aren’t tagged show up in this list.</div> : (
                   <table className="table"><tbody>
                     {t.suggestions.map((s) => (
                       <tr key={`${s.lat},${s.lon}`}>
