@@ -6,6 +6,15 @@ import PlacePicker, { type PickerPlace } from './PlacePicker';
 
 export interface TagTarget { name: string; lat: number; lon: number; radius_m?: number; id?: number; category_id?: number | null; points?: [number, number][] }
 
+// Radius slider is logarithmic so 30–5,000 m all stay easy to set.
+const R_MIN = 30, R_MAX = 5000;
+const toSlider = (r: number) => Math.round((Math.log(Math.max(R_MIN, Math.min(R_MAX, r)) / R_MIN) / Math.log(R_MAX / R_MIN)) * 1000);
+const fromSlider = (v: number) => {
+  const r = R_MIN * Math.pow(R_MAX / R_MIN, v / 1000);
+  const step = r < 200 ? 5 : r < 1000 ? 10 : 50;
+  return Math.round(r / step) * step;
+};
+
 export default function TagDialog({ target, categories, places, onClose, onSaved }: {
   target: TagTarget | null; categories: Cat[]; places?: { id: number; name: string; lat: number; lon: number; radius_m: number; category_id: number | null }[]; onClose: () => void; onSaved: () => void;
 }) {
@@ -13,7 +22,9 @@ export default function TagDialog({ target, categories, places, onClose, onSaved
   const [name, setName] = useState('');
   const [catId, setCatId] = useState<number | 'new'>(placeCats[0]?.id ?? 'new');
   const [newCat, setNewCat] = useState('');
-  const [radius, setRadius] = useState(120);
+  const [radius, setRadiusRaw] = useState(120);
+  const [radiusText, setRadiusText] = useState('120');
+  const setRadius = (r: number) => { setRadiusRaw(r); setRadiusText(String(r)); };
   const [pos, setPos] = useState<{ lat: number; lon: number }>({ lat: 0, lon: 0 });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -90,10 +101,13 @@ export default function TagDialog({ target, categories, places, onClose, onSaved
 
         <div className="field-row" style={{ alignItems: 'center', marginTop: 12 }}>
           <label className="muted" style={{ flex: 'none' }}>Radius</label>
-          <input className="input" type="range" min={40} max={600} step={10} value={radius} onChange={(e) => setRadius(Number(e.target.value))} />
-          <span className="tnum muted" style={{ flex: '0 0 50px' }}>{radius} m</span>
+          <input className="input" type="range" min={0} max={1000} step={1} value={toSlider(radius)} onChange={(e) => setRadius(fromSlider(Number(e.target.value)))} aria-label="Radius" />
+          <input className="input tnum" type="number" inputMode="numeric" min={R_MIN} max={R_MAX} step={10} value={radiusText}
+            onChange={(e) => { setRadiusText(e.target.value); const n = Number(e.target.value); if (n >= R_MIN && n <= R_MAX) setRadius(Math.round(n)); }}
+            onBlur={() => setRadiusText(String(radius))} style={{ flex: '0 0 84px', textAlign: 'right' }} aria-label="Radius in metres" />
+          <span className="muted" style={{ flex: 'none' }}>m</span>
         </div>
-        <div className="faint" style={{ fontSize: 12 }}>Bigger for large sites (a hospital build: 250–400 m), smaller for a café (60–100 m). Past days recalculate.</div>
+        <div className="faint" style={{ fontSize: 12 }}>Café 60–100 m · hospital site 250–400 m · mall 400–700 m · airport 1,500–2,500 m (up to {R_MAX.toLocaleString()}). Past days recalculate.</div>
         {err && <div className="notice err" style={{ marginTop: 10 }}>{err}</div>}
         <div className="field-row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn-ghost" style={{ flex: 'none' }} onClick={onClose}>Cancel</button>

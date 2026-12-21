@@ -85,6 +85,14 @@ export default function PlacePicker({ lat, lon, radius, color, points, others, o
     if (p && (Math.abs(p.lat - lat) > 1e-9 || Math.abs(p.lng - lon) > 1e-9)) marker.current!.setLngLat([lon, lat]);
     if (!loaded.current) return;
     (m.getSource('circle') as GeoJSONSource | undefined)?.setData(circle());
+    // zoom out if the circle has grown past the view (e.g. sizing an airport)
+    const r = ring(lat, lon, radius);
+    const v = m.getBounds();
+    if (r.some(([x, y]) => !v.contains([x, y]))) {
+      let [a, b, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, y] of r) { a = Math.min(a, x); b = Math.min(b, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); }
+      m.fitBounds([[a, b], [x2, y2]] as LngLatBoundsLike, { padding: 24, duration: 250 });
+    }
     if (m.getLayer('circle-fill')) { m.setPaintProperty('circle-fill', 'fill-color', color); m.setPaintProperty('circle-line', 'line-color', color); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lat, lon, radius, color]);

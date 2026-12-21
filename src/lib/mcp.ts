@@ -80,7 +80,7 @@ const TOOLS = [
         name: { type: 'string', description: 'e.g. "Goodlife Yonge & Eg"' },
         category: { type: 'string', description: 'e.g. Home, Work, Gym, Social, Food & drink, Other places, or a new one like "Studying"' },
         lat: { type: 'number' }, lon: { type: 'number' },
-        radius_m: { type: 'number', description: 'default 120; use 200–300 for big sites' },
+        radius_m: { type: 'number', description: 'default 120; 250–400 for a big site, 1,500–2,500 for an airport; max 5,000' },
       },
       required: ['name', 'category'],
     },

@@ -51,7 +51,7 @@ export async function getPlaces(): Promise<Place[]> {
 }
 
 export async function savePlace(p: { id?: number; name: string; lat: number; lon: number; radius_m?: number; category_id: number }): Promise<Place[]> {
-  const radius = Math.min(2000, Math.max(30, Number(p.radius_m) || 120));
+  const radius = Math.min(5000, Math.max(30, Number(p.radius_m) || 120));
   const cat = await one<Category>('select * from category where id = $1', [p.category_id]);
   if (!cat || cat.system) throw new Error('Pick a place category.');
   const kind = cat.key === 'home' || cat.key === 'work' ? cat.key : 'other';
